@@ -39,8 +39,10 @@ int nandtool_card_select(void)
 {
     int rc = storage_resume();
 
-    if (rc)
-        log_puts("nandbackup: the card did not start again\n");
+    if (rc) {
+        log_puts("nandbackup: the card did not start again");
+        log_rc(rc);
+    }
     return rc;
 }
 

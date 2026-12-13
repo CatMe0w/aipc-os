@@ -454,16 +454,26 @@ static void l2_dma_chunk(uint32_t addr, uint32_t bytes)
                 L2_DMA_REQ;
 }
 
+static int set_block_count(uint32_t n)
+{
+    uint32_t r1;
+
+    if (send_resp(23, n, CPSM_RESPONSE, &r1) == 0 && !(r1 & R1_ERRORS))
+        return 0;
+    (void)send_resp(13, g_rca_arg, CPSM_RESPONSE, 0);
+    return -1;
+}
+
 int sd_read_blocks(uint32_t lba, uint32_t n, void *dst)
 {
     uint32_t addr = (uint32_t)(uintptr_t)dst;
-    uint32_t total = n * 512u, sent, r1, seen = 0;
+    uint32_t total = n * 512u, sent, seen = 0;
     uint32_t enable = L2_DMAREQ & L2_DMA_ENABLE;
     int rc = 0;
 
     if (n == 0 || n > SD_BLOCKS_MAX || (addr & 63u))
         return -1;
-    if (send_resp(23, n, CPSM_RESPONSE, &r1) < 0 || (r1 & R1_ERRORS))
+    if (set_block_count(n))
         return SD_ENOCMD23;
 
     MCI_CMD      = 0;
@@ -537,7 +547,7 @@ int sd_write_blocks(uint32_t lba, uint32_t n, const void *src)
 
     if (n == 0 || n > SD_BLOCKS_MAX || (addr & 63u))
         return -1;
-    if (send_resp(23, n, CPSM_RESPONSE, &r1) < 0 || (r1 & R1_ERRORS))
+    if (set_block_count(n))
         return SD_ENOCMD23;
 
     MCI_CMD      = 0;
