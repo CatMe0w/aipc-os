@@ -43,7 +43,7 @@ aipc-boot writes `aipc-boot/settings.ini` each time a setting changes in the men
 
 ## Tools
 
-The Tools page needs an SD card. Its files are in `/backup` on the card.
+The Tools page needs an SD card. Its files are in `/backup` on the card, and the firmware package is in `/factory`.
 
 | Item | What it does |
 | --- | --- |
@@ -52,8 +52,13 @@ The Tools page needs an SD card. Its files are in `/backup` on the card.
 | Install openNBOOT | Saves NAND block 0 as `backup_nboot-<NAND ID>-<checksum>.bin`, then writes the openNBOOT in this `BOOT.BIN` to block 0 |
 | Reinstall openNBOOT | Writes the openNBOOT in this `BOOT.BIN` to block 0 |
 | Remove openNBOOT | Writes the backup of the stock bootloader back to block 0 |
+| Install factory firmware | Erases NAND and writes the firmware package in `/factory`. The item shows only when all files of the package are there |
 
 The files have the formats of [opennboot](../../tools/opennboot/), and that tool can write them back over USB boot mode.
+
+### Install factory firmware
+
+Place `nboot.bin`, `eboot.nb0` and `xip.nb0` in `/factory` on the SD card. aipc-boot selects the 1.58.x, 1.8x, or 1.9x layout from the version string in `eboot.nb0`, and writes the package only if `eboot.nb0` supports the NAND part of the device. See [Factory NAND Layout](../../docs/eboot/factory-nand-layout.md) for the on-NAND format.
 
 ## Payloads
 
@@ -83,6 +88,7 @@ The DDR convention for all components is in [../README.md](../README.md).
 | `0x30037FD4` | EBOOT container, entry at `0x30038000`             |
 | `0x30190000` | CFW image                                          |
 | `0x301B0000` | log window, 64 KB                                  |
+| `0x31000000` | firmware package during Install factory firmware, up to `0x32400000` |
 | `0x33000000` | aipc-boot, including `.bss`, below `0x33700000`    |
 | `0x33800000` | stack top                                          |
 | `0x33B00000` | framebuffer, 800x480 RGB565                        |

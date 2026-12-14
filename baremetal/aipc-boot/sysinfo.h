@@ -14,6 +14,10 @@ void sysinfo_read(void);
 /* The version string in EBOOT, for example "1.58.2", or NULL. */
 const char *sysinfo_fw_version(void);
 
+/* Finds the version string in an EBOOT image. Returns 0 if it found one. */
+int sysinfo_parse_version(const uint8_t *eboot, uint32_t len, char *out,
+                          uint32_t size);
+
 /* The bootloader in NAND block 0. */
 enum nboot_kind sysinfo_nboot(void);
 

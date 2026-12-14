@@ -5,6 +5,7 @@
 #include "ff.h"
 #include "kbd.h"
 #include "lcd.h"
+#include "factoryflash.h"
 #include "nandbackup.h"
 #include "nboottool.h"
 #include "power.h"
@@ -121,6 +122,11 @@ static void backups_scan(void)
     f_closedir(&dir);
 }
 
+/* Set by tools_build(). The item follows the restore items. */
+static struct factory_pkg factory;
+static char factory_title[48];
+static int factory_found;
+
 static const struct tool tools_install[] = {
     { "Install openNBOOT",
       "Install openNBOOT to boot aipc-boot from the SD card at power-on.",
@@ -157,6 +163,19 @@ static void tools_build(void)
                     backups[i]);
         if (!ui_item(backup_titles[i], META_NONE, NULL,
                      "Erase the NAND and write this backup to it.",
+                     "All data on the NAND will be erased."))
+            return;
+    }
+    factory_found = factory_find(&factory) == FACTORY_OK;
+    if (factory_found) {
+        ui_section("Factory firmware");
+        if (factory.version[0])
+            lv_snprintf(factory_title, sizeof(factory_title),
+                        "Install factory firmware v%s", factory.version);
+        else
+            strcpy(factory_title, "Install factory firmware");
+        if (!ui_item(factory_title, META_NONE, NULL,
+                     "Install factory firmware from /factory on the SD card.",
                      "All data on the NAND will be erased."))
             return;
     }
@@ -258,7 +277,7 @@ static void backup_nand(void)
         break;
     case NANDBACKUP_EEXISTS:
         lv_snprintf(body, sizeof(body),
-                    "An identical backup is already on the SD card: %s.", name);
+                    "An identical backup already exists: /backup/%s.", name);
         modal_error(label, "Backup already exists", body);
         break;
     case NANDBACKUP_ENAND:
@@ -297,7 +316,7 @@ static int no_cancel_progress(uint32_t permille)
 static void restore_failed(const char *label, int rc, int written)
 {
     static const char partial[] =
-        "The NAND is only partially written. Run the restore again.";
+        "The NAND was only partially written. Try restoring again.";
 
     switch (rc) {
     case NANDBACKUP_CANCELLED:
@@ -345,7 +364,7 @@ static void restore_nand(const char *name)
     int rc;
 
     lv_snprintf(body, sizeof(body),
-                "All data on the NAND will be erased and replaced with %s. ",
+                "All data on the NAND will be erased and replaced with %s.",
                 name);
     if (!ask(&confirm))
         return;
@@ -362,19 +381,18 @@ static void restore_nand(const char *name)
 
     if (!check.checksum_ok &&
         !warn(label, "Checksum mismatch",
-              "The backup does not match its checksum. The file is corrupted "
-              "or was modified. Restore anyway?"))
+              "The backup file is corrupted or modified.\nRestore anyway?"))
         return;
     if (!check.name_ok &&
         !warn(label, "File name mismatch",
-              "The file name does not match the checksum of the backup. The "
-              "file was renamed or modified. Restore anyway?"))
+              "The file name does not match the backup checksum. The file was "
+              "renamed or modified.\nRestore anyway?"))
         return;
     if (check.lost) {
         lv_snprintf(body, sizeof(body),
-                    "The backup contains data in %u blocks that are marked "
-                    "bad on this device. These part of the data cannot be restored. "
-                    "Restore anyway?", (unsigned)check.lost);
+                    "Data in %u bad %s on this device cannot be restored.\n"
+                    "Restore anyway?", (unsigned)check.lost,
+                    check.lost == 1 ? "block" : "blocks");
         if (!warn(label, "Bad blocks", body))
             return;
     }
@@ -415,33 +433,31 @@ static int nboot_failed(const char *label, int rc)
         break;
     case NBOOTTOOL_ENOBACKUP:
         title = "Backup not found";
-        text = "/backup on the SD card contains no backup of the original "
-               "bootloader of this device.";
+        text = "No original bootloader backup for this device was found in "
+               "/backup.";
         break;
     case NBOOTTOOL_EDAMAGED:
-        title = "Backup damaged";
-        text = "A backup in /backup on the SD card is damaged: its contents "
-               "do not match the checksum in its file name. No other backup "
-               "matches this device.";
+        title = "Backup corrupted";
+        text = "The bootloader backup in /backup does not match the checksum "
+               "in its file name.";
         break;
     case NBOOTTOOL_EAMBIGUOUS:
         title = "Multiple backups found";
-        text = "/backup on the SD card contains more than one backup that "
-               "matches this device, and their contents differ. Keep only "
-               "the backup of this device.";
+        text = "Multiple different backups in /backup match this device. Keep "
+               "only one.";
         break;
     case NBOOTTOOL_EWRITE:
         modal_error(label, "NAND write error",
-                    "The write to NAND block 0 failed. The previous "
-                    "bootloader was written back, and the device starts as "
-                    "before.");
+                    "Writing to NAND block 0 failed. The previous bootloader "
+                    "was restored, so the device still boots normally.");
         return rc;
     case NBOOTTOOL_EROLLBACK:
         modal_error(label, "NAND write error",
-                    "The write to NAND block 0 failed, and the previous "
-                    "bootloader could not be written back. The device cannot "
-                    "start from NAND. To recover, enter USB boot mode and "
-                    "run \"opennboot restore\" on a host.");
+                    "Writing to NAND block 0 failed, and the previous "
+                    "bootloader could not be restored. The device cannot boot "
+                    "from NAND.\n"
+                    "Enter USB boot mode and run \"opennboot restore\" on a "
+                    "PC.");
         return rc;
     default:
         title = "SD card error";
@@ -461,11 +477,9 @@ static void install_nboot(int reinstall)
         .label = label,
         .title = reinstall ? "Reinstall openNBOOT?" : "Install openNBOOT?",
         .body = reinstall
-            ? "NAND block 0 will be erased, and openNBOOT will be written "
-              "to it."
-            : "NAND block 0 will be erased, and openNBOOT will be written "
-              "to it. The current bootloader will be saved to /backup on "
-              "the SD card first.",
+            ? "NAND block 0 will be overwritten with openNBOOT."
+            : "NAND block 0 will be overwritten with openNBOOT.\n"
+              "The current bootloader will be backed up to /backup first.",
         .cancel = "Cancel",
         .ok = reinstall ? "Reinstall" : "Install",
         .danger = 1,
@@ -488,8 +502,9 @@ static void install_nboot(int reinstall)
         return;
     }
     lv_snprintf(body, sizeof(body),
-                "openNBOOT was written to NAND block 0. The previous "
-                "bootloader was saved as /backup/%s. Keep this file.", name);
+                "openNBOOT was written to NAND block 0.\n"
+                "The previous bootloader was saved to /backup/%s. Keep it to "
+                "remove openNBOOT later.", name);
     modal_error(label, "Installation complete", body);
 }
 
@@ -510,8 +525,8 @@ static void remove_nboot(void)
     if (nboot_failed(label, nboot_prepare_remove(name, sizeof(name))))
         return;
     lv_snprintf(body, sizeof(body),
-                "NAND block 0 will be erased, and the original bootloader "
-                "will be written to it from /backup/%s.", name);
+                "The original bootloader from /backup/%s will be restored to "
+                "NAND block 0.", name);
     if (!ask(&confirm))
         return;
     rc = nboot_write();
@@ -522,15 +537,148 @@ static void remove_nboot(void)
                 "The original bootloader was written to NAND block 0.");
 }
 
+static void factory_progress(uint32_t permille)
+{
+    modal_progress(permille);
+    lv_timer_handler();
+}
+
+static int fw_gen(const char *v)
+{
+    if (!strncmp(v, "1.58", 4))
+        return 1;
+    if (!strncmp(v, "1.8", 3))
+        return 2;
+    if (!strncmp(v, "1.9", 3))
+        return 3;
+    return 0;
+}
+
+static void install_factory(void)
+{
+    static const char label[] = "Install factory firmware";
+    static char title[48], body[320];
+    const char *current = sysinfo_fw_version();
+    struct modal confirm = {
+        .label = label,
+        .title = title,
+        .body = body,
+        .cancel = "Cancel",
+        .ok = "Install",
+        .danger = 1,
+    };
+    struct modal progress = {
+        .label = label,
+        .title = "Installing factory firmware",
+        .body = "Do not power off the device.",
+        .progress = 1,
+    };
+    int rc;
+
+    rc = factory_identify(&factory);
+    switch (rc) {
+    case FACTORY_OK:
+        break;
+    case FACTORY_EVERSION:
+        modal_error(label, "Unknown firmware package",
+                    "eboot.nb0 in /factory is not a supported version. "
+                    "Supported versions are 1.58.x, 1.8x, and 1.9x. The NAND "
+                    "was not modified.");
+        return;
+    case FACTORY_ENBOOT:
+        modal_error(label, "Invalid firmware package",
+                    "nboot.bin in /factory is not an nboot image. The NAND "
+                    "was not modified.");
+        return;
+    case FACTORY_EPART:
+        modal_error(label, "NAND not supported",
+                    "eboot.nb0 in /factory does not support this device's "
+                    "NAND. The NAND was not modified.");
+        return;
+    default:
+        modal_error(label, "SD card read error",
+                    "The firmware package could not be read. The NAND was not "
+                    "modified.");
+        return;
+    }
+
+    lv_snprintf(title, sizeof(title), "Install factory firmware v%s?",
+                factory.version);
+    lv_snprintf(body, sizeof(body), "All data on the NAND will be erased.%s%s",
+                sysinfo_nboot() == NBOOT_OPENNBOOT
+                    ? "\nopenNBOOT will be removed." : "",
+                current && fw_gen(current) != fw_gen(factory.version)
+                    ? "\nWarning: this firmware is for different hardware. "
+                      "The device may not boot." : "");
+    if (!ask(&confirm))
+        return;
+
+    modal_open(&progress);
+    lv_timer_handler();
+    rc = factory_flash(&factory, factory_progress);
+    modal_close();
+    ui_card_changed();
+
+    switch (rc) {
+    case FACTORY_OK:
+        modal_error(label, "Installation complete",
+                    "The factory firmware was installed.\n"
+                    "Installing openNBOOT before restarting is recommended.");
+        break;
+    case FACTORY_ESIZE:
+        modal_error(label, "Installation failed",
+                    "A firmware file is too large for its NAND partition. "
+                    "The NAND was not modified.");
+        break;
+    case FACTORY_EPART:
+        modal_error(label, "Installation failed",
+                    "The firmware's partition layout does not fit this "
+                    "device's NAND. The NAND was not modified.");
+        break;
+    case FACTORY_EBAD:
+        modal_error(label, "Installation failed",
+                    "Too many bad blocks on the NAND to fit the firmware. "
+                    "The NAND was only partially written. Restore a NAND "
+                    "backup.");
+        break;
+    case FACTORY_ENAND:
+        modal_error(label, "Installation failed",
+                    "Writing to NAND block 0 failed. The NAND was only "
+                    "partially written. Try installing again, or restore a "
+                    "NAND backup.");
+        break;
+    case FACTORY_EVERIFY:
+        modal_error(label, "Installation failed",
+                    "Bootloader or EBOOT verification failed. The NAND was "
+                    "only partially written. Try installing again, or restore "
+                    "a NAND backup.");
+        break;
+    default:
+        modal_error(label, "Installation failed",
+                    "Failed to read the SD card. The NAND was only partially "
+                    "written. Try installing again, or restore a NAND backup.");
+        break;
+    }
+}
+
 static void tools_enter(int item)
 {
-
     if (item == 0) {
         backup_nand();
         ui_rebuild();
-    } else if (item <= backup_count) {
+        return;
+    }
+    if (item <= backup_count) {
         restore_nand(backups[item - 1]);
-    } else if (sysinfo_nboot() != NBOOT_OPENNBOOT) {
+        return;
+    }
+    if (factory_found && item == backup_count + 1) {
+        install_factory();
+        ui_rebuild();
+        return;
+    }
+    item -= factory_found;
+    if (sysinfo_nboot() != NBOOT_OPENNBOOT) {
         install_nboot(0);
     } else if (item == backup_count + 1) {
         install_nboot(1);
@@ -545,10 +693,12 @@ static void tools_hints(int item, const char **enter, const char **side)
         *enter = "Back up";
     else if (item <= backup_count)
         *enter = "Restore";
+    else if (factory_found && item == backup_count + 1)
+        *enter = "Install";
     else if (sysinfo_nboot() != NBOOT_OPENNBOOT)
         *enter = "Install";
     else
-        *enter = item == backup_count + 1 ? "Reinstall" : "Remove";
+        *enter = item - factory_found == backup_count + 1 ? "Reinstall" : "Remove";
     *side = NULL;
 }
 

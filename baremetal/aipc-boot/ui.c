@@ -265,7 +265,7 @@ void ui_hints_changed(void)
     if (!kbd_ready()) {
         lv_obj_clean(foot_hints);
         lv_obj_align(ui_label(foot_hints, &sans_16, COLOR_TEXT_3,
-                              "Waiting for the keyboard"),
+                              "Waiting for keyboard..."),
                      LV_ALIGN_LEFT_MID, PAD, 0);
         return;
     }

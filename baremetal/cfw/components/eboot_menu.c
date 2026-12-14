@@ -248,7 +248,7 @@ cfw_component_t cfw_eboot_menu = {
     .info = {
         .id = "eboot_menu",
         .name = "EBOOT menu",
-        .description = "Unhide the stock boot menu.",
+        .description = "Shows the hidden stock boot menu.",
         .flags = CFW_EXTRA,
     },
     .init = eboot_menu_init,

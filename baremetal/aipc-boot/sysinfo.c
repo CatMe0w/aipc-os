@@ -34,9 +34,34 @@ static const uint8_t *find(const uint8_t *hay, uint32_t n, const char *needle,
 
 /* EBOOT prints " Version:1.58.2\r\n" in its banner. " Hardware Version:"
  * comes first and is a different number. */
+int sysinfo_parse_version(const uint8_t *eboot, uint32_t len, char *out,
+                          uint32_t size)
+{
+    const uint8_t *p = eboot;
+
+    if (len > IPL_SCAN_BYTES)
+        len = IPL_SCAN_BYTES;
+    out[0] = 0;
+    while ((p = find(eboot, len, " Version:", p))) {
+        uint32_t n = 0;
+
+        if (p - eboot >= 8 && !memcmp(p - 8, "Hardware", 8)) {
+            p++;
+            continue;
+        }
+        p += 9;
+        while (p + n < eboot + len && p[n] != '\r' &&
+               p[n] >= 0x20 && p[n] < 0x7F && n < size - 1)
+            n++;
+        memcpy(out, p, n);
+        out[n] = 0;
+        return n ? 0 : -1;
+    }
+    return -1;
+}
+
 static void read_fw_version(void)
 {
-    const uint8_t *p = buf;
     int rc;
 
     fw_version[0] = 0;
@@ -49,21 +74,7 @@ static void read_fw_version(void)
         log_rc(rc);
         return;
     }
-    while ((p = find(buf, IPL_SCAN_BYTES, " Version:", p))) {
-        uint32_t n = 0;
-
-        if (p - buf >= 8 && !memcmp(p - 8, "Hardware", 8)) {
-            p++;
-            continue;
-        }
-        p += 9;
-        while (p + n < buf + IPL_SCAN_BYTES && p[n] != '\r' &&
-               p[n] >= 0x20 && p[n] < 0x7F && n < sizeof(fw_version) - 1)
-            n++;
-        memcpy(fw_version, p, n);
-        fw_version[n] = 0;
-        return;
-    }
+    sysinfo_parse_version(buf, IPL_SCAN_BYTES, fw_version, sizeof(fw_version));
 }
 
 static int read_page_raw(uint32_t page, uint8_t *dst)

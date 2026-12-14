@@ -64,9 +64,8 @@ cfw_component_t cfw_rtc_stall_fix = {
     .info = {
         .id = "rtc_stall_fix",
         .name = "RTC stall fix",
-        .description = "Stops WinCE from hanging after \"BackLight "
-                       "Initializing\". Turn it on only if WinCE stops at that"
-                       " message.",
+        .description = "Prevents WinCE from hanging after \"BackLight "
+                       "Initializing\".\nEnable only if boot hangs there.",
         .flags = CFW_FIX,
     },
     .patches = {

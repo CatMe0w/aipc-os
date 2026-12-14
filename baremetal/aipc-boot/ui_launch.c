@@ -88,8 +88,8 @@ static void load_failed(const char *label, int rc, const char *path)
         break;
     case PAYLOAD_ERANGE:
         title = "Invalid load address";
-        lv_snprintf(body, sizeof(body), "A segment of %s is outside DDR, or "
-                    "covers aipc-boot or a framebuffer.", path);
+        lv_snprintf(body, sizeof(body), "A segment of %s is outside DDR or "
+                    "overlaps aipc-boot or a framebuffer.", path);
         break;
     default:
         title = "Boot failed";
@@ -249,7 +249,7 @@ const struct page page_launch = {
 static void payloads_build(void)
 {
     if (card_state() != CARD_READY) {
-        ui_note("Insert an SD card to list the payloads.");
+        ui_note("Insert an SD card to run payloads.");
         return;
     }
     if (!payload_count) {
