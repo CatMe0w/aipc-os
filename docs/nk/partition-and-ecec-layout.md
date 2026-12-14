@@ -6,12 +6,12 @@ The first 2048-byte page of the `NK` partition is an MBR-style sector. The WinCE
 
 | Field          | Offset  | Size | Notes                                     |
 | -------------- | ------- | ---- | ----------------------------------------- |
-| boot indicator | `+0x00` | 1    | opaque; not a standard MBR boot indicator |
+| boot indicator | `+0x00` | 1    | `0x03` for BINFS, `0x00` for FAT          |
 | partition type | `+0x04` | 1    | `0x21` = BINFS, `0x04` = FAT              |
 | `lba_start`    | `+0x08` | 4    | first sector of sub-partition (LE uint32) |
 | `sector_count` | `+0x0C` | 4    | sector count (LE uint32)                  |
 
-The table starts at offset `0x1BE` in the first page and holds four 16-byte entries. Signature `0x55AA` sits at offset `0x1FE`. The sector unit is 2048 bytes, one clean NAND page, thus:
+The table starts at offset `0x1BE` in the first page and holds four 16-byte entries. Signature `0x55AA` sits at offset `0x1FE`. [Factory NAND Layout](../eboot/factory-nand-layout.md#mbr) gives all bytes of the page and the rule for the FAT size. The sector unit is 2048 bytes, one clean NAND page, thus:
 
 ```
 sub-partition offset = lba_start    * 0x800
@@ -54,7 +54,7 @@ The span is larger than the logical image size, because a stored ECEC image carr
 
 ## Metadata Pages
 
-An ECEC image carries one metadata page per fixed number of stored pages. A conversion from a virtual address to a blob offset must skip the metadata pages.
+A metadata page is the Cap page of a FAL block, the last page of each `NK` block. It holds the chunk tags of the other pages of its block, see [Factory NAND Layout](../eboot/factory-nand-layout.md#nk). An ECEC image carries one metadata page per fixed number of stored pages. A conversion from a virtual address to a blob offset must skip the metadata pages.
 
 A stored page is a metadata page when:
 
@@ -135,5 +135,3 @@ Observed logical sizes:
 ## Unresolved
 
 - The meaning of the 16 DWORDs at `+0x00..+0x3F`, before the `ECEC` magic.
-- The content and the purpose of the metadata pages, beyond the marker dwords that we recognize.
-- The full structure of the MBR page (`NK.raw[0x000..0x7FF]`). Only the partition table at `+0x1BE` and the signature at `+0x1FE` are decoded. The 446 bytes before them are unexamined.

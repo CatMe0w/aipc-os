@@ -1,6 +1,6 @@
 # Partition Format
 
-EBOOT keeps a partition table blob, the `PTB`, in RAM at `0x80106EA0`, and it saves snapshots of the blob in the `CFG` partition. The v1.88 EBOOT here uses a fixed table offset. It does not search for entry tags and it does not parse alternate header variants. A separate v1.58.2 NAND dump has the same entry record format and the same tag order, but it stores the table at a different offset.
+EBOOT keeps a partition table blob, the `PTB`, in RAM at `0x80106EA0`, and it saves snapshots of the blob in the `CFG` partition. The v1.88 EBOOT here uses a fixed table offset. It does not search for entry tags and it does not parse alternate header variants. The v1.58.2 `PTB` has the same header, the same entry record format and the same tag order, but its bad block list is shorter, thus its entry table starts at a different offset.
 
 This document describes:
 
@@ -35,29 +35,47 @@ In the stock layout that EBOOT builds, `CFG` occupies the three blocks immediate
 | `+0x20` | 4 | boot flags | default `0`; bit `1` is the DHCP toggle |
 | `+0x24` | 4 | default boot target | default `4` (`NK`); the menu also uses `9` = menu, `10` = KITL |
 | `+0x28` | 4 | KITL transport | default `0` (`AKUSB`); `1` selects `ENC28J60` |
-| `+0x2C..+0x66F` | .. | opaque region | the builder preserves it; the current EBOOT analysis does not decode it |
+| `+0x2C` | .. | bad block list | see [Bad Block List](#bad-block-list) |
 
 `ptb_load_default_network_config` writes the factory-default values for `+0x10..+0x28`. The base-options menu edits the same in-RAM fields, and `Save Change` persists them through the PTB save path above.
 
+## Bad Block List
+
+The bad block list follows the header at `+0x2C`. Its size is the only difference between the two `PTB` layouts:
+
+| Offset (v1.88) | Offset (v1.58.2) | Size | Field |
+| --- | --- | --- | --- |
+| `+0x2C` | `+0x2C` | 4 | signature: `0` in 1.58.x and 1.8x, `"BBL\0"` in 1.9x |
+| `+0x30` | `+0x30` | 4 x 400 / 4 x 128 | block numbers in ascending order, `0` after the last |
+| `+0x670` | `+0x230` | 4 | number of blocks in the list |
+| `+0x674` | `+0x234` | .. | [entry table](#ptb-entry-layout) |
+
+The lists on factory-flashed devices differ by layout:
+
+- The 1.58.x list holds the factory bad blocks.
+- The 1.8x and 1.9x lists hold only the blocks that failed an erase or a program during the flash. The factory bad blocks are not in them.
+
+[Factory NAND Layout](factory-nand-layout.md#bad-blocks) gives the bad block marker format.
+
 ## PTB Entry Layout
 
-In the v1.88 EBOOT, the entry table starts at the fixed offset `0x670`. It holds eight raw records, each `0x30` bytes wide.
+The entry table holds eight records, each `0x30` bytes wide. It starts at `+0x674` in v1.88 and at `+0x234` in v1.58.2.
 
-| Raw Offset | Size | Field                            |
-| ---------- | ---- | -------------------------------- |
-| `+0x00`    | 4    | opaque word                      |
-| `+0x04`    | 4    | tag (ASCII, NUL-padded)          |
-| `+0x08`    | 16   | filename (ASCII, NUL-terminated) |
-| `+0x18`    | 4    | reserved                         |
-| `+0x1C`    | 4    | flags                            |
-| `+0x20`    | 4    | `start_block`                    |
-| `+0x24`    | 4    | `block_count`                    |
-| `+0x28`    | 4    | `load_addr`                      |
-| `+0x2C`    | 4    | reserved                         |
+| Offset | Size | Field |
+| --- | --- | --- |
+| `+0x00` | 4 | tag (ASCII, NUL-padded) |
+| `+0x04` | 16 | filename (ASCII, NUL-terminated) |
+| `+0x14` | 4 | reserved, `0` |
+| `+0x18` | 4 | flags |
+| `+0x1C` | 4 | `start_block` |
+| `+0x20` | 4 | `block_count` |
+| `+0x24` | 4 | `load_addr` |
+| `+0x28` | 4 | index in the bad block list of the first listed block at or after `start_block`, or `0xFFFF` if there is none |
+| `+0x2C` | 4 | number of listed blocks inside the partition |
 
-The EBOOT helper `sub_80064B40(index)` returns `entry + 4`, thus most code sees the record from the tag field, not from the raw base.
+The v1.88 EBOOT uses `PTB+0x670` as the table base, and `sub_80064B40(index)` returns `base + 0x30 * index + 4`. Thus the code sees each record from the tag field, and the word at the base is the count of the bad block list.
 
-The older v1.58.2 raw NAND dump stores the same eight-entry table at `PTB+0x230`.
+The flasher writes `0` to both index fields in the first `PTB` snapshot, and the real values in the second. [Factory NAND Layout](factory-nand-layout.md#cfg-and-the-ptb) describes the two snapshots.
 
 ## Default Layout Built by EBOOT
 
@@ -107,7 +125,7 @@ On the v1.88 NAND geometry, `block_size = 0x40000` and `total_blocks = 2048`, th
 
 `END` is not an empty stop marker in the EBOOT table. The builder gives it a real `start_block`, `block_count`, `flags` and filename, and it keeps the final four blocks reserved behind it.
 
-The v1.58.2 dump uses `block_size = 0x20000` and `total_blocks = 4096`. The same byte-size partition formulas therefore give doubled block counts, for example `IPL.count = 16`, `UDR.count = 2` and `END.start = 4092`.
+The v1.58.2 dump uses `block_size = 0x20000` and `total_blocks = 4096`. The byte-size formulas therefore give doubled block counts, for example `IPL.count = 16`, `UDR.count = 2` and `END.start = 4092`. The exception is `NK`, which is 100 MiB in v1.58.2: `start=36`, `count=800`, and `DSK` follows at `start=836`, `count=3253`.
 
 ## Runtime Use
 
@@ -145,8 +163,6 @@ EBOOT also holds a generic image parser, `nk_partition_load`. It reads from the 
 
 ## Unresolved
 
-- The meaning of the raw entry word at `+0x00`.
 - The per-bit meaning of the entry `flags` fields.
 - The exact image format inside `UDR`, beyond three verified facts. The `[u]` path of `fmd_mount` selects tag `UDR`, `sub_80065B70` validates an `IMG` wrapper there, and the reboot helper launches it from the `load_addr` of the PTB entry.
-- The full meaning of the opaque header and body region at `+0x2C..+0x66F`. EBOOT preserves it but does not decode it in the audited paths.
 - The detailed structure behind the `ECEC` offset at `+0x44`, and the 32-byte record array that `sub_8005B3E8` walks.

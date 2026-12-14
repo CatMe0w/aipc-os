@@ -111,23 +111,23 @@ Two things confirm the interleaving: an explicit `528` stride constant in `nand_
 Each 16-byte OOB region, the trailing bytes of each 528-byte physical chunk, holds three fields:
 
 ```
-OOB[0:4]   4 bytes   user tag      written by software
-OOB[4:9]   5 bytes   data mirror   hardware copies data[4:9] here automatically
-OOB[9:16]  7 bytes   BCH parity    hardware computes and appends during write
+OOB[0:4]   4 bytes   user tag
+OOB[4:9]   5 bytes   writer-specific bytes
+OOB[9:16]  7 bytes   BCH parity
 ```
 
-The data mirror holds bytes 4 through 8 of the matching 512-byte data chunk. On a hardware-written page, `OOB[4:9] == data[4:9]` always holds.
+The contents of `OOB[4:9]` depend on the writer. The 1.8x and 1.9x vendor flashers copy `data[4:9]` of the chunk there. The 1.58.x vendor flasher writes four zero bytes and one marker byte, see [Factory NAND Layout](factory-nand-layout.md#page-format). The BCH parity covers these bytes in both cases.
 
 The ECC engine implements binary BCH with these parameters:
 
 - **Primitive polynomial**: 0x201b (GF(2^13), x^13 + x^4 + x^3 + x + 1)
 - **Error correction capability**: t = 4 bits per protected region
-- **Protected region**: 521 bytes, `data[0:512]` + `OOB[0:9]`, that is the data bytes followed by both the user tag and the data mirror
+- **Protected region**: 521 bytes, `data[0:512]` + `OOB[0:9]`, that is the data bytes followed by the user tag and the writer-specific bytes
 - **Parity output**: 7 bytes at `OOB[9:16]`, in the native BCH encoder output order, with no further byte or bit reordering
 
 The BYTE_CFG field in the DMA control register carries the protected byte count. For mode 0, `BYTE_CFG = 528 - 7 = 521`.
 
-To compute the ECC for a chunk in software:
+To compute the ECC for a chunk in software, in the 1.8x format:
 
 ```python
 import bchlib
