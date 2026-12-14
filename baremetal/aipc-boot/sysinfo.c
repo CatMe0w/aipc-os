@@ -37,7 +37,10 @@ static const uint8_t *find(const uint8_t *hay, uint32_t n, const char *needle,
 static void read_fw_version(void)
 {
     const uint8_t *p = buf;
-    int rc = nand_probe_geometry();
+    int rc;
+
+    fw_version[0] = 0;
+    rc = nand_probe_geometry();
 
     if (!rc)
         rc = nand_load_image(buf, IPL_START_BLOCK, IPL_SCAN_BYTES);
@@ -123,6 +126,7 @@ static void read_nboot(void)
     uint32_t pages;
 
     nboot = NBOOT_UNKNOWN;
+    nboot_name[0] = 0;
     if (read_page_raw(0, buf))
         return;
     pages = scan_pages();

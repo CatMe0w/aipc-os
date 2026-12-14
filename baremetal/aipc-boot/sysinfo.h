@@ -7,8 +7,8 @@ enum nboot_kind {
     NBOOT_OPENNBOOT,
 };
 
-/* Reads NAND. Call it before card_init(), because NAND and the SD card
- * share pins. */
+/* Reads NAND. Call it before card_init(), or while the card is suspended,
+ * because NAND and the SD card share pins. */
 void sysinfo_read(void);
 
 /* The version string in EBOOT, for example "1.58.2", or NULL. */

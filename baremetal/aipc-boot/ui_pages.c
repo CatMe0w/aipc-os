@@ -385,6 +385,7 @@ static void restore_nand(const char *name)
     lv_timer_handler();
     rc = nand_restore_write(path, no_cancel_progress);
     modal_close();
+    ui_card_changed();
     if (rc) {
         restore_failed(label, rc, 1);
         return;

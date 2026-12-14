@@ -6,6 +6,7 @@
 #include "nand.h"
 #include "nandbackup.h"
 #include "storage.h"
+#include "sysinfo.h"
 #include "xxh32.h"
 
 #define BATCH_PAGES  1024u
@@ -260,8 +261,11 @@ static int walk(const char *path, int write, int (*progress)(uint32_t),
     }
 
 out:
-    if (s.write && nandtool_card_select() && rc == 0)
-        rc = NANDBACKUP_ECARD;
+    if (s.write) {
+        sysinfo_read();
+        if (nandtool_card_select() && rc == 0)
+            rc = NANDBACKUP_ECARD;
+    }
     s.write = 0;
     f_close(&s.f);
     return rc;
