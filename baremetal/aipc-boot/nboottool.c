@@ -99,27 +99,18 @@ static int has_id(const char *name)
 {
     const char *p = name + sizeof(PREFIX) - 1;
 
-    return strlen(p) == 8 + 1 + 8 + 4 && is_hex(p, 8) && p[8] == '-' &&
+    return !strncmp(name, PREFIX, sizeof(PREFIX) - 1) &&
+           strlen(p) == 8 + 1 + 8 + 4 && is_hex(p, 8) && p[8] == '-' &&
            is_hex(p + 9, 8);
 }
 
-static int other_device(const char *name)
-{
-    char id[9];
-
-    id_text(id);
-    return memcmp(name + sizeof(PREFIX) - 1, id, 8) != 0;
-}
-
-static int damaged(const char *name, const uint8_t *image)
+static void image_sum(const uint8_t *image, char out[9])
 {
     struct xxh32 hash;
-    char sum[9];
 
     xxh32_init(&hash);
     xxh32_update(&hash, image, BLOCK0_BYTES);
-    lv_snprintf(sum, sizeof(sum), "%08x", (unsigned)xxh32_digest(&hash));
-    return memcmp(name + sizeof(PREFIX) - 1 + 9, sum, 8) != 0;
+    lv_snprintf(out, 9, "%08x", (unsigned)xxh32_digest(&hash));
 }
 
 static int same_header(const uint8_t *a, const uint8_t *b)
@@ -129,63 +120,85 @@ static int same_header(const uint8_t *a, const uint8_t *b)
                    NAND_PAGE_DATA - HDR_PAGE_COUNT - 1u);
 }
 
-int nboot_prepare_remove(char *name, uint32_t size)
+int nboot_prepare_restore(char *name, uint32_t size,
+                          struct nboot_restore_check *check)
 {
     static char path[80];
+    char dev_id[9], sum[9];
     DIR dir;
     FILINFO info;
-    int found = 0, bad = 0;
+    int found = 0, exact = 0, ambiguous = 0;
     int rc = read_current();
 
     if (rc)
         return rc;
     if (block0_check(CURRENT))
         return NBOOTTOOL_EBLOCK0;
+    id_text(dev_id);
 
     if (f_opendir(&dir, BACKUP) != FR_OK)
         return NBOOTTOOL_ENOBACKUP;
     rc = NBOOTTOOL_OK;
     while (f_readdir(&dir, &info) == FR_OK && info.fname[0]) {
         size_t n = strlen(info.fname);
+        struct nboot_restore_check c;
         uint32_t got;
+        int is_exact;
 
-        if ((info.fattrib & AM_DIR) || info.fsize != BLOCK0_BYTES ||
-            n < sizeof(PREFIX) + 3 || n >= size ||
-            strncmp(info.fname, PREFIX, sizeof(PREFIX) - 1) ||
-            strcmp(info.fname + n - 4, ".bin") ||
-            (has_id(info.fname) && other_device(info.fname)))
+        if ((info.fattrib & AM_DIR) || info.fname[0] == '.' ||
+            info.fsize != BLOCK0_BYTES || n >= size)
             continue;
         lv_snprintf(path, sizeof(path), BACKUP "/%s", info.fname);
         if (storage_load(path, FILE_BUF, BLOCK0_BYTES, &got)) {
             rc = NBOOTTOOL_ECARD;
             break;
         }
-        if (has_id(info.fname) && damaged(info.fname, FILE_BUF)) {
-            log_puts("nboottool: damaged backup ");
-            log_puts(info.fname);
-            log_putc('\n');
-            bad = 1;
-            continue;
-        }
-        if (block0_check(FILE_BUF) || !same_header(FILE_BUF, CURRENT) ||
+        if (block0_check(FILE_BUF) ||
             sysinfo_image_kind(FILE_BUF) != NBOOT_STOCK)
             continue;
+
+        image_sum(FILE_BUF, sum);
+        if (has_id(info.fname)) {
+            const char *p = info.fname + sizeof(PREFIX) - 1;
+
+            c.checksum_ok = !memcmp(p + 9, sum, 8);
+            c.name_ok = 1;
+            c.device_ok = !memcmp(p, dev_id, 8) &&
+                          same_header(FILE_BUF, CURRENT);
+        } else {
+            c.checksum_ok = 1;
+            c.name_ok = strstr(info.fname, sum) != NULL;
+            c.device_ok = same_header(FILE_BUF, CURRENT);
+        }
+        is_exact = c.checksum_ok && c.name_ok && c.device_ok;
+
+        if (exact && !is_exact)
+            continue;
+        if (is_exact && !exact) {
+            /* An exact match for this device supersedes fallback candidates. */
+            found = 0;
+            ambiguous = 0;
+            exact = 1;
+        }
         if (found && memcmp(FILE_BUF, IMAGE, BLOCK0_BYTES)) {
-            rc = NBOOTTOOL_EAMBIGUOUS;
-            break;
+            ambiguous = 1;
+            if (exact)
+                break;
+            continue;
         }
         if (!found) {
             memcpy(IMAGE, FILE_BUF, BLOCK0_BYTES);
             strcpy(name, info.fname);
+            *check = c;
+            found = 1;
         }
-        found = 1;
     }
     f_closedir(&dir);
     if (rc)
         return rc;
-    if (found)
-        return NBOOTTOOL_OK;
-    return bad ? NBOOTTOOL_EDAMAGED : NBOOTTOOL_ENOBACKUP;
+    if (!found)
+        return NBOOTTOOL_ENOBACKUP;
+    return ambiguous ? NBOOTTOOL_EAMBIGUOUS : NBOOTTOOL_OK;
 }
 
 static int saved(const char *path)

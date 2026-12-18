@@ -51,7 +51,7 @@ The Tools page needs an SD card. Its files are in `/backup` on the card, and the
 | Restore *(file)* | Erases NAND and writes that backup to it |
 | Install openNBOOT | Saves NAND block 0 as `backup_nboot-<NAND ID>-<checksum>.bin`, then writes the openNBOOT in this `BOOT.BIN` to block 0 |
 | Reinstall openNBOOT | Writes the openNBOOT in this `BOOT.BIN` to block 0 |
-| Remove openNBOOT | Writes the backup of the stock bootloader back to block 0 |
+| Restore original bootloader | Writes the backup of the stock bootloader back to block 0 |
 | Install factory firmware | Erases NAND and writes the firmware package in `/factory`. The item shows only when all files of the package are there |
 
 The files have the formats of [opennboot](../../tools/opennboot/), and that tool can write them back over USB boot mode.

@@ -100,9 +100,16 @@ static char backups[BACKUPS_MAX][64];
 static char backup_titles[BACKUPS_MAX][72];
 static int backup_count;
 
+static int has_lz4_suffix(const char *s, size_t n)
+{
+    return n >= 5 && s[n - 4] == '.' &&
+           (s[n - 3] == 'l' || s[n - 3] == 'L') &&
+           (s[n - 2] == 'z' || s[n - 2] == 'Z') &&
+           s[n - 1] == '4';
+}
+
 static void backups_scan(void)
 {
-    static const char suffix[] = ".img.lz4";
     DIR dir;
     FILINFO info;
 
@@ -113,9 +120,8 @@ static void backups_scan(void)
            info.fname[0]) {
         size_t n = strlen(info.fname);
 
-        if ((info.fattrib & AM_DIR) || n < sizeof(suffix) ||
-            n >= sizeof(backups[0]) ||
-            strcmp(info.fname + n - (sizeof(suffix) - 1), suffix))
+        if ((info.fattrib & AM_DIR) || info.fname[0] == '.' ||
+            n >= sizeof(backups[0]) || !has_lz4_suffix(info.fname, n))
             continue;
         strcpy(backups[backup_count++], info.fname);
     }
@@ -137,7 +143,8 @@ static const struct tool tools_installed[] = {
     { "Reinstall openNBOOT",
       "Replace the installed openNBOOT with the version in this release.",
       "NAND block 0 will be overwritten." },
-    { "Remove openNBOOT", "Restore the original bootloader from /backup.",
+    { "Restore original bootloader",
+      "Remove openNBOOT and restore the original bootloader from /backup.",
       "NAND block 0 will be overwritten." },
 };
 
@@ -381,17 +388,17 @@ static void restore_nand(const char *name)
 
     if (!check.checksum_ok &&
         !warn(label, "Checksum mismatch",
-              "The backup file is corrupted or modified.\nRestore anyway?"))
+              "The backup file is corrupted or modified."))
         return;
     if (!check.name_ok &&
         !warn(label, "File name mismatch",
-              "The file name does not match the backup checksum. The file was "
-              "renamed or modified.\nRestore anyway?"))
+              "The file was renamed or modified, so the backup cannot be "
+              "verified."))
         return;
     if (check.lost) {
         lv_snprintf(body, sizeof(body),
-                    "Data in %u bad %s on this device cannot be restored.\n"
-                    "Restore anyway?", (unsigned)check.lost,
+                    "Data in %u bad %s on this device cannot be restored.",
+                    (unsigned)check.lost,
                     check.lost == 1 ? "block" : "blocks");
         if (!warn(label, "Bad blocks", body))
             return;
@@ -433,18 +440,12 @@ static int nboot_failed(const char *label, int rc)
         break;
     case NBOOTTOOL_ENOBACKUP:
         title = "Backup not found";
-        text = "No original bootloader backup for this device was found in "
-               "/backup.";
-        break;
-    case NBOOTTOOL_EDAMAGED:
-        title = "Backup corrupted";
-        text = "The bootloader backup in /backup does not match the checksum "
-               "in its file name.";
+        text = "No bootloader backup was found in /backup.";
         break;
     case NBOOTTOOL_EAMBIGUOUS:
         title = "Multiple backups found";
-        text = "Multiple different backups in /backup match this device. Keep "
-               "only one.";
+        text = "Multiple different backups were found in /backup. Keep only "
+               "one.";
         break;
     case NBOOTTOOL_EWRITE:
         modal_error(label, "NAND write error",
@@ -508,33 +509,51 @@ static void install_nboot(int reinstall)
     modal_error(label, "Installation complete", body);
 }
 
-static void remove_nboot(void)
+static void restore_nboot(void)
 {
-    static const char label[] = "Remove openNBOOT";
+    static const char label[] = "Restore original bootloader";
     static char name[64], body[200];
+    struct nboot_restore_check check;
     struct modal confirm = {
         .label = label,
-        .title = "Remove openNBOOT?",
+        .title = "Restore original bootloader?",
         .body = body,
         .cancel = "Cancel",
-        .ok = "Remove",
+        .ok = "Restore",
         .danger = 1,
     };
     int rc;
 
-    if (nboot_failed(label, nboot_prepare_remove(name, sizeof(name))))
+    if (nboot_failed(label, nboot_prepare_restore(name, sizeof(name), &check)))
+        return;
+    if (!check.checksum_ok &&
+        !warn(label, "Checksum mismatch",
+              "The backup file is corrupted or modified."))
+        return;
+    if (!check.name_ok &&
+        !warn(label, "File name mismatch",
+              "The file was renamed or modified, so the backup cannot be "
+              "verified."))
+        return;
+    if (!check.device_ok &&
+        !warn(label, "Different device",
+              "This backup appears to be from a different device. The device "
+              "may not boot."))
         return;
     lv_snprintf(body, sizeof(body),
-                "The original bootloader from /backup/%s will be restored to "
-                "NAND block 0.", name);
+                "%s from /backup/%s will be restored to NAND block 0.",
+                check.device_ok ? "The original bootloader" : "The bootloader",
+                name);
     if (!ask(&confirm))
         return;
     rc = nboot_write();
     ui_card_changed();
     if (nboot_failed(label, rc))
         return;
-    modal_error(label, "Removal complete",
-                "The original bootloader was written to NAND block 0.");
+    modal_error(label, "Restore complete",
+                check.device_ok
+                    ? "The original bootloader was written to NAND block 0."
+                    : "The bootloader was written to NAND block 0.");
 }
 
 static void factory_progress(uint32_t permille)
@@ -683,7 +702,7 @@ static void tools_enter(int item)
     } else if (item == backup_count + 1) {
         install_nboot(1);
     } else {
-        remove_nboot();
+        restore_nboot();
     }
 }
 
@@ -698,7 +717,7 @@ static void tools_hints(int item, const char **enter, const char **side)
     else if (sysinfo_nboot() != NBOOT_OPENNBOOT)
         *enter = "Install";
     else
-        *enter = item - factory_found == backup_count + 1 ? "Reinstall" : "Remove";
+        *enter = item - factory_found == backup_count + 1 ? "Reinstall" : "Restore";
     *side = NULL;
 }
 
