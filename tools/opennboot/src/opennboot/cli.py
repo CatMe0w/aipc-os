@@ -45,14 +45,14 @@ def cli() -> None:
 @_row
 @click.pass_context
 def install(ctx: click.Context, row: int) -> None:
-    """Install openNBOOT into NAND block 0."""
+    """Install openNBOOT to NAND block 0."""
     ctx.exit(install_mod.run(row=row))
 
 
 @cli.command()
 @click.option("--image", "image", required=True,
               type=click.Path(exists=True, dir_okay=False, path_type=Path),
-              help="Backup file created by 'install' (backup_nboot-*.bin).")
+              help="Bootloader backup file (backup_nboot-*.bin).")
 @_row
 @click.pass_context
 def restore(ctx: click.Context, image: Path, row: int) -> None:
@@ -75,7 +75,7 @@ def backup_nand(ctx: click.Context, pages: int | None) -> None:
 @click.pass_context
 def restore_nand(ctx: click.Context, image: Path, first_block: int,
                  blocks: int | None) -> None:
-    """Erase the NAND and write an image file to it."""
+    """Erase the NAND and write a backup image to it."""
     ctx.exit(restore_nand_mod.run(image, first_block=first_block, blocks=blocks))
 
 
@@ -90,28 +90,25 @@ def run(ctx: click.Context, addr: int) -> None:
 @cli.command()
 @click.option("--slot", type=click.Choice(list(log_mod.SLOTS)),
               default=log_mod.DEFAULT_SLOT, show_default=True,
-              help="Log window to read.")
+              help="Log slot to read.")
 @click.option("--all", "every", is_flag=True,
-              help="Read all windows of the log pool.")
+              help="Read all log slots.")
 @click.option("--base", type=_INT, default=None,
-              help="Read from a raw address instead of a named slot.")
+              help="Read from a memory address instead of a named slot.")
 @click.option("--out", type=click.Path(dir_okay=False, path_type=Path),
-              help="Also write the raw 64 KB buffer to this file.")
+              help="Also save the raw log to this file.")
 @click.pass_context
 def log(ctx: click.Context, slot: str, every: bool, base: int | None,
         out: Path | None) -> None:
-    """Read the log of the previous run from device memory.
-
-    The windows belong to the shared log pool described in baremetal/README.md.
-    """
+    """Read logs from the previous run from device memory."""
     if every and base is not None:
-        raise click.UsageError("--all and --base are mutually exclusive")
+        raise click.UsageError("--all and --base cannot be used together.")
 
     windows = log_mod.windows_for(slot, base, every)
     if out and len(windows) > 1:
         raise click.UsageError(
-            f"--out accepts a single buffer, but {len(windows)} windows were "
-            f"selected. Select one window with --base"
+            f"--out can only save a single log, but {len(windows)} were "
+            f"selected. Select one with --slot or --base."
         )
 
     ctx.exit(log_mod.run(windows, out=out))
@@ -121,5 +118,5 @@ def main() -> None:
     try:
         cli()
     except (NandError, ImageError) as exc:
-        print(exc, file=sys.stderr)
+        print(f"Error: {exc}", file=sys.stderr)
         raise SystemExit(1)

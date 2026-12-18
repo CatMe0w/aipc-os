@@ -14,10 +14,10 @@ def run(addr: int = LOAD_ADDR) -> int:
     source = resolve("opennboot.bin")
     payload = source.read_bytes()
 
-    print("Running openNBOOT from memory. The NAND is not modified.")
+    print("Starting openNBOOT from memory without modifying the NAND.")
     print(f"Image: {source} ({len(payload)} bytes)")
     if addr != LOAD_ADDR:
-        print(f"Load address: {addr:#010x}.")
+        print(f"Load address: {addr:#010x}")
 
     dev = connect()
     print("Device connected.")
@@ -26,7 +26,6 @@ def run(addr: int = LOAD_ADDR) -> int:
     print(f"Uploaded {len(payload)} bytes.")
 
     dev.execute(addr, wait=False)
-    print("openNBOOT started. The boot ROM will not resume. Power-cycle the "
-          "device to return to USB boot mode.")
-    print("To read the log afterwards: opennboot log")
+    print("openNBOOT started. Power-cycle the device to return to USB boot mode.")
+    print("To read the log afterwards, run: opennboot log")
     return 0

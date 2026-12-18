@@ -57,7 +57,7 @@ def run(windows: list[tuple[str, int]], out: Path | None = None) -> int:
         data = dev.read_mem(addr, LOG_SIZE)
         if out:
             out.write_bytes(data)
-            print(f"Raw buffer written to {out.name} ({len(data)} bytes).")
+            print(f"Log saved to {out} ({len(data)} bytes).")
         _show(title, data)
 
     return 0

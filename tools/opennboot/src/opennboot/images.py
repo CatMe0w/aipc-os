@@ -48,6 +48,6 @@ def resolve(name: str) -> Path:
         return Path(str(packaged))
 
     raise ImageError(
-        f"{name}: not found in this installation. Reinstall opennboot or run "
-        f"it from a source checkout"
+        f"The opennboot package does not include '{name}'. Use 'uvx opennboot', "
+        f"or run from a built source checkout."
     )

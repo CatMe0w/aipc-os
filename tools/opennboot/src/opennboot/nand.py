@@ -28,25 +28,21 @@ EXEC_TIMEOUT = 15.0
 
 # Negative codes come from baremetal/lib/nand.h. The stubs add the positive one.
 ERRORS = {
-    0: "ok",
-    1: "invalid stub arguments",
-    -1: "NAND sequencer timeout (command)",
-    -2: "NAND sequencer timeout (data)",
-    -3: "L2 buffer transfer timeout",
-    -4: "DMA timeout",
-    -9: "invalid length",
-    -11: "the NAND reported a failure status",
-    -12: "invalid arguments",
-    0xDEAD: "the stub did not finish",
+    -1: "NAND timed out",
+    -2: "NAND timed out",
+    -3: "transfer timed out",
+    -4: "transfer timed out",
+    -11: "NAND reported a failure",
+    0xDEAD: "device did not respond",
 }
 
-HEADER_ERRORS = {
-    -20: "the ANYKA382 signature is missing from the header page. The boot ROM "
-         "does not start an image without it",
-    -21: f"the header declares a page size other than {PAGE_DATA} bytes",
-    -22: f"the header declares a bootloader of more than {BLOCK_PAGES - 1} pages",
-}
+HEADER_ERRORS = (-20, -21, -22)
 PAYLOAD_TOO_LARGE = -23
+
+# Must match classify() in baremetal/aipc-boot/sysinfo.c.
+BANNER = b"openNBOOT"
+BANNER_MAX = 31
+SCAN_MIN_PAGES, SCAN_MAX_PAGES = 8, 31
 
 
 class NandError(RuntimeError):
@@ -55,6 +51,33 @@ class NandError(RuntimeError):
 
 class WriteFailed(NandError):
     pass
+
+
+def _banner(data: bytes, start: int) -> str:
+    end = start
+    while end < len(data) and end - start < BANNER_MAX and 0x20 <= data[end] < 0x7F:
+        end += 1
+    return data[start:end].decode("ascii")
+
+
+def _error(rc: int) -> str:
+    return ERRORS.get(rc, f"error {rc}")
+
+
+def payload_name(payload: bytes, source) -> str:
+    if payload.count(BANNER) == 1:
+        return _banner(payload, payload.index(BANNER))
+    raise NandError(f"{source}: not an openNBOOT image.")
+
+
+# The banner of the openNBOOT in a raw image of block 0, or None.
+def installed_name(block: bytes) -> str | None:
+    pages = block[0x0D] if block[4:12] == b"ANYKA382" else 0
+    pages = min(max(pages, SCAN_MIN_PAGES), SCAN_MAX_PAGES)
+    data = b"".join(block[p * PAGE_RAW:p * PAGE_RAW + PAGE_DATA]
+                    for p in range(1, pages + 1))
+    at = data.find(BANNER)
+    return None if at < 0 else _banner(data, at)
 
 
 def connect():
@@ -70,6 +93,11 @@ def id_hex(nand_id: int) -> str:
     return nand_id.to_bytes(4, "little").hex()
 
 
+def size_text(pages: int) -> str:
+    mb = pages * PAGE_DATA // (1024 * 1024)
+    return f"{mb // 1024} GB" if mb >= 1024 and mb % 1024 == 0 else f"{mb} MB"
+
+
 def xxh32(data: bytes) -> int:
     lz4 = LZ4FrameCompressor(content_checksum=True)
     frame = lz4.begin() + lz4.compress(data) + lz4.flush()
@@ -80,15 +108,21 @@ def check_buffer(dev, addr: int) -> None:
     probe = bytes(range(256)) * 8
     dev.write_mem(addr, probe)
     if dev.read_mem(addr, len(probe)) != probe:
-        raise NandError(
-            f"DDR initialization failed: memory test at {addr:#010x} did not "
-            f"read back the written pattern"
-        )
+        raise NandError("DDR initialization failed.")
 
 
 def confirm(prompt: str, word: str = "yes") -> bool:
     try:
         return input(f"{prompt}\nType '{word}' to proceed: ").strip() == word
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
+
+
+def warn(text: str) -> bool:
+    print(f"Warning: {text}")
+    try:
+        return input("Proceed anyway? [y/N] ").strip().lower() == "y"
     except (EOFError, KeyboardInterrupt):
         print()
         return False
@@ -112,11 +146,9 @@ class Block0:
         return rc, nand_id, result
 
     def read(self, row: int) -> tuple[bytes, int]:
-        rc, nand_id, result = self._run(self.READ, row)
+        rc, nand_id, _ = self._run(self.READ, row)
         if rc:
-            raise NandError(
-                f"Read failed at page {row + result[2]}: {ERRORS.get(rc, rc)}"
-            )
+            raise NandError(f"Could not read NAND block 0 ({_error(rc)}).")
         return self.dev.read_mem(B0_CURRENT, BLOCK_PAGES * PAGE_RAW), nand_id
 
     def build(self, payload: bytes) -> None:
@@ -124,48 +156,49 @@ class Block0:
         rc, _, _ = self._run(self.BUILD, length=len(payload))
         if rc == PAYLOAD_TOO_LARGE:
             raise NandError(
-                f"Payload too large: {len(payload)} bytes, and one block "
-                f"holds at most {PAYLOAD_MAX} bytes"
+                f"openNBOOT image is too large ({len(payload)} bytes, maximum "
+                f"{PAYLOAD_MAX} bytes). The NAND was not modified."
+            )
+        if rc in HEADER_ERRORS:
+            raise NandError(
+                "NAND block 0 does not contain a valid boot header. "
+                "A bootloader cannot be written without this header. "
+                "The NAND was not modified."
             )
         if rc:
             raise NandError(
-                f"Unsupported contents of NAND block 0: "
-                f"{HEADER_ERRORS.get(rc) or ERRORS.get(rc, rc)}. "
+                f"Failed to prepare NAND block 0 ({_error(rc)}). "
                 f"The NAND was not modified."
             )
 
     def check(self, image: bytes, name: str) -> None:
         self.dev.write_mem(B0_IMAGE, image)
         rc, _, _ = self._run(self.CHECK)
+        if rc in HEADER_ERRORS:
+            raise NandError(f"{name}: not a valid bootloader backup.")
         if rc:
-            raise NandError(
-                f"{name}: not a valid image of NAND block 0: "
-                f"{HEADER_ERRORS.get(rc) or ERRORS.get(rc, rc)}. "
-                f"The NAND was not modified."
-            )
+            raise NandError(f"{name}: could not verify image ({_error(rc)}).")
 
     def write(self, row: int) -> None:
-        rc, _, (step, status, page, column, got, want) = self._run(self.WRITE, row)
+        rc, _, (step, status, _, _, _, _) = self._run(self.WRITE, row)
         if rc == 0:
             return
-        reason = HEADER_ERRORS.get(rc) or ERRORS.get(rc, rc)
         if step == self.CHECK_STEP:
-            raise NandError(
-                f"Invalid image: {reason}. The NAND was not modified.")
+            raise NandError("Invalid bootloader image.")
         if step == self.COMPARE_STEP:
             raise WriteFailed(
-                f"Verification failed after the write: page {row + page}, "
-                f"column {column:#06x}: read {got:#04x}, expected {want:#04x}"
+                "Verification failed after writing to NAND block 0."
             )
         if step == self.READBACK_STEP:
             raise WriteFailed(
-                f"Read failed at page {row + page} after the write: {reason}"
+                f"Could not verify NAND block 0 after writing ({_error(rc)})."
             )
-        where = "block erase" if step == self.ERASE_STEP else f"page {row + page}"
-        wp = "" if status & 0x80 else ". The device reports write protection"
-        raise WriteFailed(
-            f"Write failed ({where}): {reason} (chip status {status:#04x}){wp}"
-        )
+        if rc == -11 and not (status & 0x80):
+            raise WriteFailed(
+                "Writing to NAND block 0 failed: the NAND is write-protected."
+            )
+        action = "Erasing" if step == self.ERASE_STEP else "Writing to"
+        raise WriteFailed(f"{action} NAND block 0 failed ({_error(rc)}).")
 
 
 class NandReader:
@@ -178,21 +211,18 @@ class NandReader:
     def read_pages(self, row: int, count: int, progress=None) -> bytes:
         self.dev.write_mem(BACKUP_CMD, struct.pack("<3I", row, count, 0xDEAD))
         self.dev.execute(BACKUP_BASE, wait=True, timeout=EXEC_TIMEOUT + count * 0.02)
-        rc, fail, self.nand_id, self.pages, self.ppb = struct.unpack(
+        rc, _, self.nand_id, self.pages, self.ppb = struct.unpack(
             "<i4I", self.dev.read_mem(BACKUP_CMD + 8, 20))
         if rc:
-            raise NandError(
-                f"Read failed at page {row + fail}: {ERRORS.get(rc, rc)}"
-            )
+            raise NandError(f"Could not read the NAND ({_error(rc)}).")
         return self.dev.read_mem(BACKUP_BUF, count * PAGE_RAW, progress=progress)
 
     def identify(self) -> tuple[int, int, int]:
         self.read_pages(0, 1)
         if not self.pages:
             raise NandError(
-                f"Unsupported NAND (ID {id_hex(self.nand_id)}): only devices "
-                f"with {PAGE_DATA}-byte pages and a capacity of 256 MB to 1 GB "
-                f"are supported"
+                f"Unsupported NAND (ID {id_hex(self.nand_id)}). "
+                f"Only 256 MB to 1 GB NAND chips are supported."
             )
         return self.nand_id, self.pages, self.ppb
 
@@ -212,13 +242,18 @@ class NandWriter:
         self.dev.write_mem(
             RESTORE_CMD, struct.pack("<5I", row, count, self.ppb, mode, 0xDEAD))
         self.dev.execute(RESTORE_BASE, wait=True, timeout=EXEC_TIMEOUT + count * 0.02)
-        rc, fail, status, bad = struct.unpack(
+        rc, _, status, bad = struct.unpack(
             "<i2IQ", self.dev.read_mem(RESTORE_CMD + 16, 20))
         if rc:
-            wp = "" if status & 0x80 else "; the device reports write protection"
-            raise NandError(
-                f"Write failed at page {row + fail}: {ERRORS.get(rc, rc)} "
-                f"(chip status {status:#04x}){wp}"
-            )
+            if rc == -11 and not (status & 0x80):
+                raise NandError(
+                    "Writing to the NAND failed: the NAND is write-protected."
+                )
+            action = {
+                self.SCAN: "Scanning",
+                self.ERASE: "Erasing",
+                self.WRITE: "Writing to",
+            }.get(mode, "Writing to")
+            raise NandError(f"{action} the NAND failed ({_error(rc)}).")
         first = row // self.ppb
         return [first + i for i in range(count // self.ppb) if bad >> i & 1]
