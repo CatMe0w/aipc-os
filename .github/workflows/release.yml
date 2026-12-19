@@ -31,10 +31,7 @@ jobs:
       - name: Build
         env:
           AIPC_BOOT_VERSION: ${{ github.ref_name }}
-        run: |
-          make -C baremetal
-          make -C tools/opennboot/stub
-          make -C tools/aipc-ddr-init/stub
+        run: make -j"$(nproc)"
 
       - uses: actions/upload-artifact@v7
         with:

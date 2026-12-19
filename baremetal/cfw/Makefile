@@ -28,10 +28,14 @@ OBJS = $(addprefix $(OUT)/,$(addsuffix .o,$(basename $(SRCS)))) \
 
 all: $(OUT)/cfw.bin
 
-$(EBOOT_RESIDENT)/eboot.bin $(EBOOT_RESIDENT)/eboot.syms.elf: FORCE
+$(EBOOT_RESIDENT)/eboot.syms.elf: $(EBOOT_RESIDENT)/eboot.bin
+	@:
+$(EBOOT_RESIDENT)/eboot.bin: FORCE
 	$(MAKE) -C residents/eboot
 
-$(NK_RESIDENT)/nk.bin $(NK_RESIDENT)/nk.syms.elf: FORCE
+$(NK_RESIDENT)/nk.syms.elf: $(NK_RESIDENT)/nk.bin
+	@:
+$(NK_RESIDENT)/nk.bin: FORCE
 	$(MAKE) -C residents/nk
 
 $(OUT)/%.o: %.c

@@ -13,14 +13,6 @@ _IN_REPO = {
     "ddr_init_v1_88.bin": "tools/aipc-ddr-init/stub/ddr_init_v1_88.bin",
 }
 
-_BUILD_HINT = {
-    "opennboot.bin": "make -C baremetal/opennboot",
-    "nf_block0.bin": "make -C tools/opennboot/stub",
-    "nf_backup.bin": "make -C tools/opennboot/stub",
-    "nf_restore.bin": "make -C tools/opennboot/stub",
-    "ddr_init_v1_88.bin": "make -C tools/aipc-ddr-init/stub",
-}
-
 
 class ImageError(RuntimeError):
     pass
@@ -40,7 +32,7 @@ def resolve(name: str) -> Path:
         if candidate.exists():
             return candidate
         raise ImageError(
-            f"{_IN_REPO[name]}: file not found. Build it with: {_BUILD_HINT[name]}"
+            f"{_IN_REPO[name]}: file not found. Build it with: make"
         )
 
     packaged = files("opennboot") / "data" / name
