@@ -1,122 +1,49 @@
 # aipc-boot
 
-The bootloader on the SD card, as `BOOT.BIN`. [openNBOOT](../opennboot/) starts it on power-on, and HaRET can start it from Windows CE.
+GUI bootloader (`BOOT.BIN`) loaded from the SD card by [openNBOOT](../opennboot/) or HaRET. Boots Linux, bare-metal payloads, and Windows CE (with or without [CFW](../cfw/)).
 
-It boots Linux, bare-metal payloads, and Windows CE with or without [CFW](../cfw/).
+Build from the repository root with `make` (bundles CFW and openNBOOT into `build/BOOT.BIN`). Set `AIPC_BOOT_VERSION` to override the version displayed on the Info page (defaults to `dev`).
 
 ## Configuration
 
-### `entries.ini`
+Files live on the first FAT32 partition of the SD card.
 
-`aipc-boot/entries.ini` (on the first FAT32 partition of the SD card, same below) lists the Linux entries. Each section is one entry, and the section name is its title in the menu.
+### `aipc-boot/entries.ini`
 
-```ini
-[Linux]
-type=linux
-kernel=/linux/zImage
-description=Afterglow 20260929 armv5te, with Linux 7.2.0
-cmdline=console=tty0 root=/dev/mmcblk0p2 rootfstype=ext4 rootwait rw
-```
+Each section defines one Linux boot entry whose menu title is the section name. Entries missing `type=linux` or `kernel` are rejected.
 
 | Key | Required | Value |
 | --- | --- | --- |
 | `type` | yes | `linux` |
-| `kernel` | yes | path of a zImage with an appended device tree, from the root of the card |
-| `cmdline` | no | the kernel command line |
-| `description` | no | one line under the title |
+| `kernel` | yes | Path to a zImage with appended DTB, from the card root |
+| `cmdline` | no | Kernel command line passed via ATAG (requires `CONFIG_ARM_ATAG_DTB_COMPAT`) |
+| `description` | no | Help line shown under the focused entry |
 
-An entry with an unknown `type`, or without `type` or `kernel`, does not boot.
+### `aipc-boot/settings.ini`
 
-`cmdline` goes to the kernel in an ATAG, so the kernel needs `CONFIG_ARM_ATAG_DTB_COMPAT`. `aipc_defconfig` sets it.
-
-### `settings.ini`
-
-aipc-boot writes `aipc-boot/settings.ini` each time a setting changes in the menu. The file can also be edited by hand, but aipc-boot does not keep comments. A missing key, or a value that is not valid, gives the default.
+Rewritten on every setting change in the menu, so hand-written comments are not preserved. Missing or invalid keys fall back to defaults.
 
 | Section | Key | Default | Value |
 | --- | --- | --- | --- |
-| `[boot]` | `default` | the first item | title of the item that autoboot starts |
-| `[boot]` | `timeout` | `15` | autoboot delay in seconds, a positive number |
-| `[display]` | `backlight` | `100` | backlight in percent, `10` to `100` |
+| `[boot]` | `default` | First item | Title of the autoboot entry |
+| `[boot]` | `timeout` | `15` | Autoboot delay in seconds (positive integer) |
+| `[display]` | `backlight` | `100` | Backlight percentage (`10` to `100`) |
 | `[display]` | `theme` | `light` | `light` or `dark` |
-| `[cfw]` | a component ID | the default of the component | `on` or `off` |
+| `[cfw]` | Component ID | Component default | `on` or `off` |
 
-## Tools
+## Payload ABI
 
-The Tools page needs an SD card. Its files are in `/backup` on the card, and the firmware package is in `/factory`.
+Bare-metal ARM ELF payloads in `aipc-boot/payloads/` are loaded by `PT_LOAD` segment to their physical addresses and invoked as an AAPCS function with MMU and caches disabled. Segments outside DDR or overlapping aipc-boot (`0x33000000` to `0x33800000`) or the framebuffers are rejected.
 
-| Item | What it does |
-| --- | --- |
-| Back up NAND | Saves all of NAND as `backup_nand-<NAND ID>-<checksum>.img.lz4` |
-| Restore *(file)* | Erases NAND and writes that backup to it |
-| Install openNBOOT | Saves NAND block 0 as `backup_nboot-<NAND ID>-<checksum>.bin`, then writes the openNBOOT in this `BOOT.BIN` to block 0 |
-| Reinstall openNBOOT | Writes the openNBOOT in this `BOOT.BIN` to block 0 |
-| Restore original bootloader | Writes the backup of the stock bootloader back to block 0 |
-| Install factory firmware | Erases NAND and writes the firmware package in `/factory`. The item shows only when all files of the package are there |
+Payloads that return to the menu must return in SVC mode with MMU and caches disabled and must preserve `0x33000000` to `0x33800000`.
 
-The files have the formats of [opennboot](../../tools/opennboot/), and that tool can write them back over USB boot mode.
+## Memory map and log
 
-### Install factory firmware
+Shared DDR addresses are listed in [baremetal/README.md](../README.md).
 
-Place `nboot.bin`, `eboot.nb0` and `xip.nb0` in `/factory` on the SD card. aipc-boot selects the 1.58.x, 1.8x, or 1.9x layout from the version string in `eboot.nb0`, and writes the package only if `eboot.nb0` supports the NAND part of the device. See [Factory NAND Layout](../../docs/eboot/factory-nand-layout.md) for the on-NAND format.
-
-## Payloads
-
-A payload is a bare-metal ARM ELF file in `aipc-boot/payloads/`. aipc-boot loads each `PT_LOAD` segment to its physical address, and calls the entry point as an AAPCS function with the MMU and the caches off. It refuses a segment outside DDR, or a segment that covers aipc-boot or a framebuffer in the [memory map](#memory-map).
-
-A payload that returns goes back to the menu. It must return in SVC mode, with the MMU and the caches off, and it must not write to `0x33000000` to `0x33800000`, where aipc-boot keeps its code, data and stack.
-
-## Building
-
-From `baremetal/`:
-
-```
-git submodule update --init aipc-boot/third_party/lvgl
-make aipc-boot
-```
-
-This also builds CFW and openNBOOT, because `BOOT.BIN` contains both images. The output is `build/BOOT.BIN`. `AIPC_BOOT_VERSION` sets the version on the Info page, and is `dev` by default.
-
-## Memory map
-
-The DDR convention for all components is in [../README.md](../README.md).
-
-| Address      | Contents                                           |
-| ------------ | -------------------------------------------------- |
-| `0x30000100` | ATAG list for a Linux entry                        |
-| `0x30008000` | Linux zImage, up to `0x33000000`                   |
-| `0x30037FD4` | EBOOT container, entry at `0x30038000`             |
-| `0x30190000` | CFW image                                          |
-| `0x301B0000` | log window, 64 KB                                  |
-| `0x31000000` | firmware package during Install factory firmware, up to `0x32400000` |
-| `0x33000000` | aipc-boot, including `.bss`, below `0x33700000`    |
-| `0x33800000` | stack top                                          |
-| `0x33B00000` | framebuffer, 800x480 RGB565                        |
-| `0x33C00000` | second framebuffer                                 |
-
-## Log
-
-aipc-boot logs to the UART and to the log window at `0x301B0000`. The window is uncached, so it stays readable after a hang, and DDR keeps it across a restart. To read it, restart the device in one of these two ways:
-
-- Into USB boot mode. Then run this command on the host:
-
-  ```
-  uvx opennboot log --slot aipc-boot
-  ```
-
-  See [opennboot](../../tools/opennboot/) for details.
-- Into the [GDB stub](../gdbstub/), with the stub as `BOOT.BIN` on the card. Then run this command in GDB:
-
-  ```
-  (gdb) monitor md32 0x301B0000 256
-  ```
-
-In order to read the log, DO NOT start the GDB stub from the Payloads page, because aipc-boot clears the window each time it starts.
-
-Note: before aipc-boot loads a zImage or a payload, it stops writing the window and logs only to the UART.
+aipc-boot logs to UART and to the uncached DDR window at `0x301B0000`, switching to UART-only before loading a zImage or payload. Read the window after a restart via `opennboot log --slot aipc-boot` in USB boot mode, or `monitor md32 0x301B0000 256` in a standalone [gdbstub](../gdbstub/) loaded as `BOOT.BIN`. Starting `gdbstub.elf` from the Payloads page overwrites the previous log because aipc-boot clears `0x301B0000` on startup.
 
 ## Third-party code
 
-- [LVGL](third_party/lvgl/)
-- [FatFs](third_party/fatfs/)
-- Fonts from IBM Plex ([OFL.txt](fonts/OFL.txt)) and Tabler Icons ([LICENSE.tabler](fonts/LICENSE.tabler))
+- [LVGL](third_party/lvgl/) and [FatFs](third_party/fatfs/)
+- IBM Plex ([OFL.txt](fonts/OFL.txt)) and Tabler Icons ([LICENSE.tabler](fonts/LICENSE.tabler))

@@ -22,7 +22,7 @@ SRCS = start.S handoff.S cfw_blob.S nboot_blob.S \
        nandbackup.c nandrestore.c nboottool.c factoryflash.c xxh32.c \
        $(wildcard fonts/*.c) $(FATFS)/ff.c $(FATFS)/ffunicode.c
 
-# Shared drivers. See ../lib/README.md.
+# Shared drivers from ../lib.
 LIB_SRCS = soc.c log.c timer.c ch374.c mmu.c mmu_arm926.S lcd.c sd.c \
            ecc.c nand.c block0.c bch.c nandfw.c
 

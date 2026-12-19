@@ -1,62 +1,26 @@
 # AIPC DOOM
 
-Bare-metal DOOM port for the AIPC netbook, based on [doomgeneric](https://github.com/ozkl/doomgeneric).
+Bare-metal DOOM port for the AIPC netbook, based on [doomgeneric](https://github.com/ozkl/doomgeneric). Bundled as `doom.elf` on the SD card image.
 
-## Quick start (new)
+## Requirements
 
-DOOM is bundled with the AIPC OS sdcard image. Start "doom.elf" from the Payloads page.
+Requires `arm-none-eabi-gcc` with newlib. On macOS, Homebrew's `arm-none-eabi-gcc` lacks newlib, so install the official [Arm GNU Toolchain](https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads) instead (auto-detected by `baremetal/lib/common.mk`).
 
-The remaining instructions are for the classic method. These are only needed if you want to build your own DOOM binary.
+## Building with retail WADs
 
-## Quick start (classic)
+`make` from the repository root builds shareware DOOM (`wad/DOOM1.WAD`). To build a retail version, copy the WAD file into `wad/` and pass `WAD=`:
 
-Requires `arm-none-eabi-gcc` with newlib.
-
-Put the device in USB boot mode (`DL_JUMP` or `USB_BOOT` connected at power-on), then:
-
-```sh
-git submodule update --init doomgeneric # acquire doomgeneric sources, only needed for the first time
-make
-./boot.sh
-```
-
-> **macOS:** The Homebrew `arm-none-eabi-gcc` does not include newlib. Install [Arm GNU Toolchain](https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads) instead; the Makefile auto-detects it.
-
-## Playing with other DOOM versions (optional)
-
-Purchase [DOOM + DOOM II](https://store.steampowered.com/app/2280/DOOM__DOOM_II/) on Steam. It includes all four supported WADs.
-
-**Finding the install directory:** right-click the game in Steam -> _Manage_ -> _Browse local files_
-
-| Path in install directory    | Copy to `wad/` | `WAD=`     |
-| ---------------------------- | -------------- | ---------- |
-| `base/DOOM.WAD`              | `DOOM.WAD`     | `doom1`    |
-| `base/doom2/DOOM2.WAD`       | `DOOM2.WAD`    | `doom2`    |
-| `base/tnt/TNT.WAD`           | `TNT.WAD`      | `tnt`      |
-| `base/plutonia/PLUTONIA.WAD` | `PLUTONIA.WAD` | `plutonia` |
-
-Copy the WAD file into `wad/`. Then build and boot with the matching version name:
+| WAD file in `wad/` | `WAD=` |
+| --- | --- |
+| `DOOM.WAD` | `doom1` |
+| `DOOM2.WAD` | `doom2` |
+| `TNT.WAD` | `tnt` |
+| `PLUTONIA.WAD` | `plutonia` |
 
 ```sh
-make WAD=doom2
-./boot.sh doom2
+make -C baremetal/doom WAD=doom2
 ```
 
-## Firmware versions
+To boot a build directly over USB boot mode, run `./boot.sh [wad] [1.88|1.58.2]` from `baremetal/doom/` (defaults to shareware and DDR sequence `1.88`).
 
-In most cases the firmware version does not need to be specified. If DDR initialization fails, pass it as the second argument (`1.88` by default, or `1.58.2` for older boards. See `tools/aipc-ddr-init/README.md`):
-
-```sh
-./boot.sh doom2 1.58.2
-```
-
-## Memory layout
-
-| Address      | Size   | Used by                                 |
-| ------------ | ------ | --------------------------------------- |
-| `0x301A0000` | 64 KB  | Log window                              |
-| `0x30200000` | ~8 MB  | doom\*.bin (code + data + heap + stack) |
-| `0x30B00000` | varies | IWAD (shareware ~4 MB, full ~14 MB)     |
-| `0x33B00000` | 750 KB | Framebuffer (800x480 RGB565)            |
-
-Read the log back after a hang with `uv run opennboot log --slot doom`.
+Memory layout and the log slot (`0x301A0000`, `opennboot log --slot doom`) are documented in [baremetal/README.md](../README.md).

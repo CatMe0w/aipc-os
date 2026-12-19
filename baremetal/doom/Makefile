@@ -59,7 +59,7 @@ SRCS_C  = src/doomgeneric_aipc.c \
           src/ch374_keyboard.c \
           src/syscalls.c
 
-# Shared drivers. See ../lib/README.md.
+# Shared drivers from ../lib.
 LIB_SRCS = soc.c log.c timer.c ch374.c mmu.c lcd.c
 LIB_OBJS = $(addprefix src/lib_,$(LIB_SRCS:.c=.o)) src/lib_mmu_arm926.o
 

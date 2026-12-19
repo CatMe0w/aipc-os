@@ -1,34 +1,14 @@
 # aipc-coldboot-dump
 
-Dump AIPC DDR contents after booting the machine into USB boot mode during a cold-boot attack workflow.
+Dumps all 64 MB of DDR SDRAM (`0x30000000` to `0x33FFFFFF`) over USB boot mode for cold-boot RAM analysis.
 
-## Running
+## Usage
 
-```sh
-uv run aipc-coldboot-dump --firmware 1.58.2 -o coldboot.bin
-```
+Build the DDR init stubs from the repository root (`make`), then run `uv run aipc-coldboot-dump --help` for options. See [ak7802-usbboot](../ak7802-usbboot/) for host USB setup.
 
-The command waits for the AK7802 to enumerate in USB boot mode.
+## Cold-boot workflow
 
-Options:
-
-- `--firmware 1.58.2|1.88` selects the DDR init sequence
-- `-o, --output PATH` selects the dump file
-- `--stub PATH` overrides the DDR init stub binary
-
-## Workflow
-
-1. On the PC, start `aipc-coldboot-dump` first and let it wait for USB boot.
-2. Boot the netbook normally into Windows CE.
-   > You can leave the 9V DC adapter disconnected and only connect the rear USB port to the PC. In this USB-only setup, plugging in USB should immediately auto-boot the machine into Windows CE.
+1. Start `uv run aipc-coldboot-dump --firmware 1.58.2 -o coldboot.bin` on the host so it waits for USB boot mode.
+2. Leave the 9V DC adapter disconnected and connect only the rear USB port to the host. USB power alone boots the netbook into Windows CE.
 3. Connect `DL_JUMP` or `USB_BOOT`.
-4. Immediately unplug and replug the USB cable once so the machine reboots.
-5. At that point the dump should start automatically.
-
-## Dump range
-
-| Field  | Value        |
-| ------ | ------------ |
-| Start  | `0x30000000` |
-| Length | `0x04000000` |
-| End    | `0x33FFFFFF` |
+4. Unplug and immediately replug the USB cable to reboot into USB boot mode while DDR retains its contents. The dump starts automatically.

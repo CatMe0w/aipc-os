@@ -10,7 +10,7 @@ Installation guides and documentation: https://aipc-os.catme0w.org/
 | --- | --- | --- |
 | ![Booting Linux](https://github.com/user-attachments/assets/9385af0d-8bfa-4284-a66e-5d4783e4fc9a) | ![Booting DOOM](https://github.com/user-attachments/assets/d2f49c3f-eb05-4561-8703-38333c41fbfc) | ![Booting AOSC OS Afterglow](https://github.com/user-attachments/assets/81570855-eae7-431d-87ad-99dd01d00ed2) |
 
-## Quick start
+## Building from source
 
 Clone the repository with its submodules and sync the Python workspace first:
 
@@ -22,7 +22,7 @@ uv sync
 
 ### Bare-metal images
 
-Builds `openNBOOT`, `aipc-boot`, WinCE CFW, `gdbstub`, DOOM, and the host USB stubs. Requires `arm-none-eabi-gcc`.
+Builds `openNBOOT`, `aipc-boot`, WinCE CFW, `gdbstub`, DOOM, and the host USB stubs. Requires `arm-none-eabi-gcc` with newlib (on macOS, install the official [Arm GNU Toolchain](https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads) because Homebrew's package lacks newlib).
 
 ```sh
 make

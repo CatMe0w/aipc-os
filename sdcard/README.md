@@ -1,51 +1,23 @@
 # SD card image
 
-One card covers both boot paths.
+Build recipe for the AIPC OS SD card image and HaRET warm-boot files. Supports both boot paths: `haret.exe` from stock Windows CE, and [aipc-boot](../baremetal/aipc-boot/) via [openNBOOT](../baremetal/opennboot/) on power-on.
 
-For a machine with the stock firmware, a user runs `haret.exe` manually from Windows CE to start Linux.
+## Defaults and requirements
 
-For a machine with [openNBOOT](../baremetal/opennboot/) installed, the same card starts [aipc-boot](../baremetal/aipc-boot/) boot menu on power-on, which can boot Linux, the GDB stub, DOOM, or stock Windows CE.
+- Minimum SD card size: 4 GB.
+- Default login: `root` / `root`.
+- Root filesystem URL and SHA256 are pinned in [rootfs.lock](rootfs.lock).
 
-The default login is `root` with the password `root`.
-
-## Layout
+## Partition layout
 
 | Partition | Type | Size | Contents |
 | --- | --- | --- | --- |
-| 1 | FAT32, MBR type `0x0c` | 128 MB | `BOOT.BIN`, `haret.exe`, `startup.txt`, `aipc-boot/`, `linux/zImage`. See [aipc-boot](../baremetal/aipc-boot/) |
-| 2 | ext4 | 3 GB | AOSC OS Afterglow, armv5te |
+| 1 | FAT32 | 128 MB | Bootloaders, kernel, and payloads |
+| 2 | ext4 | 3 GB | [AOSC OS Afterglow](https://aosc.io/afterglow) |
 
-The card needs 4 GB or more.
+## Building
 
-[rootfs.lock](rootfs.lock) pins the root filesystem by URL and SHA256.
+Run `make sdcard` from the repository root after building bare-metal images (`make`) and the kernel (`make kernel`). Outputs in `sdcard/build/images/`:
 
-## Build
-
-1. Build the required baremetal components. From the repository root:
-
-   ```
-   make -C baremetal aipc-boot gdbstub doom
-   ```
-2. Build the kernel and append the device tree as described in [kernel/README.md](../kernel/README.md). Put the result at `sdcard/build/zImage`, or point env `ZIMAGE` at it.
-3. Run the build script.
-
-   ```
-   ./sdcard/build.sh
-   ```
-
-The script writes two files to `sdcard/build/images/`:
-
-- `aipc-os-sdcard.img` is the full card with the default configuration.
-- `aipc-os-update.zip` contains partition 1 without `aipc-boot/entries.ini`. See [Update a card](#update-a-card).
-
-## Write the image to a card
-
-This erases the whole card. Replace `/dev/sdX` with the card.
-
-```
-sudo dd if=sdcard/build/images/aipc-os-sdcard.img of=/dev/sdX bs=4M conv=fsync status=progress
-```
-
-## Update a card
-
-Extract `aipc-os-update.zip` to the root of the FAT32 partition, and overwrite the files that are there. Your boot configs and settings will be intact.
+- `aipc-os-sdcard.img`: full SD card image with default configuration.
+- `aipc-os-update.zip`: partition 1 archive excluding `aipc-boot/entries.ini` for non-destructive updates.
