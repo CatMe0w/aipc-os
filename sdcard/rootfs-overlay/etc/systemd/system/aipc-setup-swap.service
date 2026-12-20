@@ -1,0 +1,15 @@
+[Unit]
+Description=Create swap file on first boot
+DefaultDependencies=no
+After=aipc-grow-rootfs.service local-fs.target
+Before=var-swapfile.swap swap.target shutdown.target
+Conflicts=shutdown.target
+ConditionPathExists=!/var/swapfile
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/aipc-setup-swap
+
+[Install]
+WantedBy=swap.target

@@ -1,0 +1,8 @@
+enable aipc-grow-rootfs.service
+enable aipc-setup-swap.service
+enable NetworkManager.service
+enable systemd-timesyncd.service
+disable NetworkManager-wait-online.service
+disable systemd-network-generator.service
+disable systemd-journald-audit.socket
+disable remote-fs.target

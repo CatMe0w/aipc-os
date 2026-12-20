@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+swapfile="/var/swapfile"
+tmpfile="${swapfile}.tmp"
+size_mb=256
+min_avail_mb=384
+
+if [ -e "$swapfile" ]; then
+    exit 0
+fi
+
+if [ ! -w /var ]; then
+    echo "/var is read-only. Deferring swap file creation until the next writable boot." >&2
+    exit 0
+fi
+
+avail_mb="$(df -BM --output=avail /var | tail -n 1 | tr -dc '0-9')"
+if [ -z "$avail_mb" ] || [ "$avail_mb" -lt "$min_avail_mb" ]; then
+    echo "Only ${avail_mb:-0} MiB free on /var. Skipping ${size_mb} MiB swap file creation." >&2
+    exit 0
+fi
+
+trap 'rm -f "$tmpfile"' EXIT
+rm -f "$tmpfile"
+fallocate -l "${size_mb}M" "$tmpfile"
+chmod 0600 "$tmpfile"
+mkswap "$tmpfile"
+mv "$tmpfile" "$swapfile"

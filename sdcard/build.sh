@@ -135,7 +135,7 @@ echo "Setting the root password"
 set_root_password
 
 echo "Applying the root filesystem overlay"
-sudo cp -r --no-preserve=ownership "$here/rootfs-overlay/." "$build/rootfs/"
+sudo cp -R -P --preserve=mode --no-preserve=ownership "$here/rootfs-overlay/." "$build/rootfs/"
 
 echo "Building the image"
 sudo genimage \

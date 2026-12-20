@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+stamp="/var/lib/aipc-grow-rootfs.done"
+
+if [ ! -w / ]; then
+    echo "Root filesystem is read-only. Deferring resize until the next writable boot." >&2
+    exit 0
+fi
+
+majmin="$(findmnt -r -n -o MAJ:MIN /)"
+part_sys="$(readlink -f "/sys/dev/block/$majmin")"
+
+if [ ! -f "$part_sys/partition" ]; then
+    echo "Root filesystem ($majmin) is not on a partitioned block device. Skipping resize." >&2
+    exit 0
+fi
+
+part_num="$(cat "$part_sys/partition")"
+disk_sys="$(dirname "$part_sys")"
+disk_dev="/dev/$(basename "$disk_sys")"
+
+if [ ! -b "$disk_dev" ]; then
+    echo "Parent block device $disk_dev does not exist." >&2
+    exit 1
+fi
+
+# Probe the device directly because this unit runs before udev populates its database.
+pttype="$(blkid -p -s PTTYPE -o value "$disk_dev" || true)"
+if [ "$pttype" != "dos" ]; then
+    echo "Unsupported partition table type on $disk_dev (${pttype:-none}). Skipping resize." >&2
+    exit 0
+fi
+
+if [ "$part_num" -lt 1 ] || [ "$part_num" -gt 4 ]; then
+    echo "Root partition $part_num on $disk_dev is not a primary MBR partition. Skipping resize." >&2
+    exit 0
+fi
+
+disk_sectors="$(cat "$disk_sys/size")"
+part_start="$(cat "$part_sys/start")"
+part_size="$(cat "$part_sys/size")"
+part_end=$((part_start + part_size))
+
+max_end="$disk_sectors"
+if [ "$max_end" -gt 4294967295 ]; then
+    max_end=4294967295
+fi
+
+for other in "$disk_sys"/*/partition; do
+    [ -f "$other" ] || continue
+    other_dir="$(dirname "$other")"
+    [ "$other_dir" = "$part_sys" ] && continue
+    other_start="$(cat "$other_dir/start")"
+    if [ "$other_start" -gt "$part_start" ]; then
+        echo "Partition $(cat "$other") starts after root partition $part_num on $disk_dev. Skipping resize." >&2
+        mkdir -p "$(dirname "$stamp")"
+        touch "$stamp"
+        exit 0
+    fi
+done
+
+free_sectors=$((max_end - part_end))
+if [ "$free_sectors" -ge 2048 ]; then
+    echo "Expanding partition $part_num on $disk_dev by $free_sectors sectors."
+    # Skip BLKRRPART because the root partition is mounted; partx uses BLKPG_RESIZE_PARTITION.
+    printf 'size=+\n' | sfdisk --no-reread --no-tell-kernel --wipe=never --wipe-partitions=never --lock=yes -N "$part_num" "$disk_dev"
+    partx --update --nr "$part_num" "$disk_dev"
+fi
+
+/usr/lib/systemd/systemd-growfs /
+
+mkdir -p "$(dirname "$stamp")"
+touch "$stamp"
