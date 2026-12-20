@@ -1,11 +1,13 @@
 # aipc-nand-extract
 
-Normalizes and unpacks 2112-byte/page AIPC raw NAND dumps (`.img.lz4` from [opennboot](../opennboot/) or raw images). See [docs/eboot/nand-driver.md](../../docs/eboot/nand-driver.md) and [docs/nk/](../../docs/nk/README.md) for the underlying formats.
+Normalizes and unpacks AIPC raw NAND dumps (`.img.lz4` from [opennboot](../opennboot/) or raw images). See [docs/eboot/nand-driver.md](../../docs/eboot/nand-driver.md), [docs/eboot/factory-nand-layout.md](../../docs/eboot/factory-nand-layout.md), and [docs/nk/](../../docs/nk/README.md) for the underlying formats.
 
 ## Limitations
 
-- Rebuilt PE files under `NK.ecec_NN.modules/` are analysis artifacts for decompilers and cannot execute under WinCE.
-- Raw dumps from the archived `aipc-nand-dump` may contain damaged pages. See [attic/aipc-nand-dump](../../attic/aipc-nand-dump/).
+- Rebuilt PE files under `NK.ecec_NN.modules/` are analysis artifacts for decompilers and cannot execute under WinCE. See [docs/nk/module-rebuild.md](../../docs/nk/module-rebuild.md).
+- FAT volumes (`NK.fat.img`, `DSK.fat.img`) use the newest copy of each read-write sector, with unwritten sectors filled with `0xFF`. Recovery from an unfinished filesystem transaction is untested.
+- `NK.fat.img` and `DSK.fat.img` use 2048-byte sectors and cannot be mounted directly on macOS. Inspect or unpack them with `7z`, `mtools`, or a Linux loop mount.
+- Outputs extracted before 2026-12-19 may have damaged partitions, FAT volumes, or rebuilt PEs.
 
 ## Usage
 
@@ -17,16 +19,18 @@ uv run aipc-nand-extract backup_nand-<NAND ID>-<checksum>.img.lz4 [output_dir]
 
 | File | Contents |
 | --- | --- |
-| `nand.clean.bin` | Normalized 2048-byte/page full NAND image |
-| `<TAG>.raw` | PTB partitions: `NBT`, `IPL`, `BAK`, `UDR`, `NK`, `DSK`, `CFG`, `END` |
-| `NBT.code.bin` | nboot payload (page 1 onward of `NBT`) |
-| `IPL.eboot.bin` | EBOOT payload from `IPL` with the `IMG` wrapper stripped |
-| `BAK.eboot.bin` | EBOOT payload from `BAK` with the `IMG` wrapper stripped |
-| `NK.binfs.raw` | BINFS sub-partition from the NK child partition table |
-| `NK.fat.raw` | FAT sub-partition from the NK child partition table |
-| `NK.ecec_NN.raw` | Individual ECEC images extracted from `NK.binfs.raw` |
+| `nand.clean.bin` | ECC-corrected full NAND image |
+| `ptb.raw` | Partition table payload |
+| `<TAG>.raw` | PTB partitions in physical page order: `NBT`, `IPL`, `BAK`, `UDR`, `NK`, `DSK`, `CFG`, `END` |
+| `NBT.code.bin` | nboot payload |
+| `IPL.eboot.bin`, `BAK.eboot.bin` | EBOOT payloads with the `IMG` wrapper stripped |
+| `NK.xip.nb0` | Reconstructed BINFS XIP image in sector order |
+| `NK.ecec_NN.bin` | Individual XIP regions from `NK.xip.nb0` |
 | `NK.ecec_NN.modules/` | Rebuilt WinCE ROM module PE files |
-| `nand_extract.json` | Geometry, PTB table, view provenance, ROMHDR tables, and rebuild metadata |
+| `NK.ecec_NN.files/` | Decompressed ROM files |
+| `NK.fat.img` | FAT volume from the `NK` partition (persistent registry) |
+| `DSK.fat.img` | FAT volume from the `DSK` partition |
+| `nand_extract.json` | ECC statistics, partition table, load addresses, FAL/FAT checks, and warnings |
 
 ## Acknowledgments
 
