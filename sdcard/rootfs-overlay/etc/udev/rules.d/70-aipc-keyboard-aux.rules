@@ -1,0 +1,2 @@
+# The second interface of the built-in keyboard has no keys. Disable it to save CPU time.
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_interface", DEVPATH=="/devices/platform/20024000.spi/*", ATTRS{idVendor}=="04d9", ATTRS{idProduct}=="1203", ATTR{bInterfaceNumber}=="01", ATTR{authorized}="0"

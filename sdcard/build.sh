@@ -134,6 +134,9 @@ sudo tar -xJf "$tarball" -C "$build/rootfs"
 echo "Setting the root password"
 set_root_password
 
+echo "Applying the root filesystem overlay"
+sudo cp -r --no-preserve=ownership "$here/rootfs-overlay/." "$build/rootfs/"
+
 echo "Building the image"
 sudo genimage \
     --config "$here/genimage.cfg" \
