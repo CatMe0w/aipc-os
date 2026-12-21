@@ -1,0 +1,393 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: CatMe0w <CatMe0w@live.cn>
+Date: Wed, 15 Apr 2026 00:28:26 +0800
+Subject: [PATCH] spi: anyka: Add AK7802 SPI controller driver
+
+---
+ drivers/spi/Kconfig     |   8 +
+ drivers/spi/Makefile    |   1 +
+ drivers/spi/spi-anyka.c | 344 ++++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 353 insertions(+)
+ create mode 100644 drivers/spi/spi-anyka.c
+
+diff --git a/drivers/spi/Kconfig b/drivers/spi/Kconfig
+index a0f37e2df..debf3739f 100644
+--- a/drivers/spi/Kconfig
++++ b/drivers/spi/Kconfig
+@@ -118,6 +118,14 @@ config SPI_AMLOGIC_SPISG
+ 	  communication controller), which is available on platforms such as
+ 	  Amlogic A4 SoCs.
+ 
++config SPI_ANYKA
++	bool "Anyka AK7802 SPI controller"
++	depends on ARCH_ANYKA || COMPILE_TEST
++	default y if ARCH_ANYKA
++	help
++	  Say Y here to support the SPI controller of the Anyka AK7802.
++	  The driver polls the controller and uses no interrupt.
++
+ config SPI_APPLE
+ 	tristate "Apple SoC SPI Controller platform driver"
+ 	depends on ARCH_APPLE || COMPILE_TEST
+diff --git a/drivers/spi/Makefile b/drivers/spi/Makefile
+index a18814fbd..4e0e729ae 100644
+--- a/drivers/spi/Makefile
++++ b/drivers/spi/Makefile
+@@ -23,6 +23,7 @@ obj-$(CONFIG_SPI_ALTERA_DFL)		+= spi-altera-dfl.o
+ obj-$(CONFIG_SPI_AMLOGIC_SPIFC_A1)	+= spi-amlogic-spifc-a1.o
+ obj-$(CONFIG_SPI_AMLOGIC_SPIFC_A4)	+= spi-amlogic-spifc-a4.o
+ obj-$(CONFIG_SPI_AMLOGIC_SPISG)		+= spi-amlogic-spisg.o
++obj-$(CONFIG_SPI_ANYKA)			+= spi-anyka.o
+ obj-$(CONFIG_SPI_APPLE)			+= spi-apple.o
+ obj-$(CONFIG_SPI_AR934X)		+= spi-ar934x.o
+ obj-$(CONFIG_SPI_ARMADA_3700)		+= spi-armada-3700.o
+diff --git a/drivers/spi/spi-anyka.c b/drivers/spi/spi-anyka.c
+new file mode 100644
+index 000000000..9ad24d812
+--- /dev/null
++++ b/drivers/spi/spi-anyka.c
+@@ -0,0 +1,344 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Anyka AK7802 SPI controller driver
++ *
++ * Copyright (C) 2026 CatMe0w
++ * Based on vendor kernel code provided by:
++ * Copyright (C) 2001-2010 ANYKA LTD.
++ */
++
++#include <linux/bitfield.h>
++#include <linux/bits.h>
++#include <linux/clk.h>
++#include <linux/io.h>
++#include <linux/iopoll.h>
++#include <linux/mod_devicetable.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++#include <linux/property.h>
++#include <linux/spi/spi.h>
++#include <linux/unaligned.h>
++
++#define ANYKA_SPI_CON			0x00
++#define ANYKA_SPI_CON_DIV		GENMASK(14, 8)
++#define ANYKA_SPI_CON_EN		BIT(6)
++#define ANYKA_SPI_CON_CS		BIT(5)
++#define ANYKA_SPI_CON_MASTER		BIT(4)
++#define ANYKA_SPI_CON_CPHA		BIT(3)
++#define ANYKA_SPI_CON_CPOL		BIT(2)
++#define ANYKA_SPI_CON_TX_ONLY		BIT(1)
++#define ANYKA_SPI_CON_RX_ONLY		BIT(0)
++
++#define ANYKA_SPI_STA			0x04
++#define ANYKA_SPI_STA_BUSY		BIT(9)
++#define ANYKA_SPI_STA_DONE		BIT(8)
++#define ANYKA_SPI_STA_RX_HALF_FULL	BIT(6)
++#define ANYKA_SPI_STA_TX_HALF_EMPTY	BIT(2)
++
++#define ANYKA_SPI_INTEN			0x08
++#define ANYKA_SPI_CNT			0x0c
++#define ANYKA_SPI_CNT_MASK		GENMASK(15, 0)
++#define ANYKA_SPI_TXBUF			0x10
++#define ANYKA_SPI_RXBUF			0x14
++#define ANYKA_SPI_TXDATA		0x18
++#define ANYKA_SPI_RXDATA		0x1c
++#define ANYKA_SPI_TIMEOUT		0x20
++
++#define ANYKA_SPI_DIV_MAX		128
++#define ANYKA_SPI_WORD_BYTES		4
++#define ANYKA_SPI_TIMEOUT_MAX		0x00ffffff
++#define ANYKA_SPI_WAIT_US		10000
++
++/*
++ * One FIFO word takes less than 2 us on the wire at the rates in use, so a
++ * wait usually ends after a few register reads. A wait that is not complete
++ * after this number of reads continues with a sleep between the reads.
++ */
++#define ANYKA_SPI_SPIN_READS		16
++
++struct anyka_spi {
++	void __iomem *base;
++	unsigned long clk_rate;
++	u32 speed_hz;	/* rate that con_div is for */
++	u32 con_div;
++	u32 con;	/* last value written to ANYKA_SPI_CON */
++};
++
++/* Each message changes ANYKA_SPI_CON several times, so writes are cached. */
++static void anyka_spi_update_con(struct anyka_spi *as, u32 mask, u32 val)
++{
++	u32 con = (as->con & ~mask) | val;
++
++	if (con == as->con)
++		return;
++
++	as->con = con;
++	writel(con, as->base + ANYKA_SPI_CON);
++}
++
++static int anyka_spi_wait(struct anyka_spi *as, unsigned int reg, u32 mask,
++			  u32 val)
++{
++	void __iomem *addr = as->base + reg;
++	unsigned int i;
++	u32 v;
++
++	for (i = 0; i < ANYKA_SPI_SPIN_READS; i++)
++		if ((readl(addr) & mask) == val)
++			return 0;
++
++	return readl_poll_timeout(addr, v, (v & mask) == val, 1,
++				  ANYKA_SPI_WAIT_US);
++}
++
++static u32 anyka_spi_get_word(const u8 *buf, unsigned int len)
++{
++	u32 word = 0;
++	unsigned int i;
++
++	if (!buf)
++		return 0;
++
++	if (len == ANYKA_SPI_WORD_BYTES)
++		return get_unaligned_le32(buf);
++
++	for (i = 0; i < len; i++)
++		word |= buf[i] << (i * 8);
++
++	return word;
++}
++
++static void anyka_spi_put_word(u8 *buf, u32 word, unsigned int len)
++{
++	unsigned int i;
++
++	if (len == ANYKA_SPI_WORD_BYTES) {
++		put_unaligned_le32(word, buf);
++		return;
++	}
++
++	for (i = 0; i < len; i++)
++		buf[i] = word >> (i * 8);
++}
++
++static int anyka_spi_tx(struct anyka_spi *as, const u8 *tx, unsigned int len)
++{
++	unsigned int n;
++	int ret;
++
++	writel(0, as->base + ANYKA_SPI_TXBUF);
++	writel(len, as->base + ANYKA_SPI_CNT);
++
++	for (; len; len -= n) {
++		n = min(len, ANYKA_SPI_WORD_BYTES);
++
++		ret = anyka_spi_wait(as, ANYKA_SPI_STA,
++				     ANYKA_SPI_STA_TX_HALF_EMPTY,
++				     ANYKA_SPI_STA_TX_HALF_EMPTY);
++		if (ret)
++			return ret;
++
++		writel(anyka_spi_get_word(tx, n), as->base + ANYKA_SPI_TXDATA);
++		if (tx)
++			tx += n;
++	}
++
++	ret = anyka_spi_wait(as, ANYKA_SPI_CNT, ANYKA_SPI_CNT_MASK, 0);
++	if (ret)
++		return ret;
++
++	return anyka_spi_wait(as, ANYKA_SPI_STA, ANYKA_SPI_STA_DONE,
++			      ANYKA_SPI_STA_DONE);
++}
++
++static int anyka_spi_rx(struct anyka_spi *as, u8 *rx, unsigned int len)
++{
++	int ret;
++
++	writel(0, as->base + ANYKA_SPI_RXBUF);
++	writel(len, as->base + ANYKA_SPI_CNT);
++
++	for (; len >= ANYKA_SPI_WORD_BYTES; len -= ANYKA_SPI_WORD_BYTES) {
++		ret = anyka_spi_wait(as, ANYKA_SPI_STA,
++				     ANYKA_SPI_STA_RX_HALF_FULL,
++				     ANYKA_SPI_STA_RX_HALF_FULL);
++		if (ret)
++			return ret;
++
++		anyka_spi_put_word(rx, readl(as->base + ANYKA_SPI_RXDATA),
++				   ANYKA_SPI_WORD_BYTES);
++		rx += ANYKA_SPI_WORD_BYTES;
++	}
++
++	ret = anyka_spi_wait(as, ANYKA_SPI_CNT, ANYKA_SPI_CNT_MASK, 0);
++	if (ret)
++		return ret;
++
++	if (len)
++		anyka_spi_put_word(rx, readl(as->base + ANYKA_SPI_RXDATA), len);
++
++	return 0;
++}
++
++static int anyka_spi_txrx(struct anyka_spi *as, const u8 *tx, u8 *rx,
++			  unsigned int len)
++{
++	int ret;
++
++	for (; len; len--) {
++		writel(1, as->base + ANYKA_SPI_CNT);
++
++		ret = anyka_spi_wait(as, ANYKA_SPI_STA,
++				     ANYKA_SPI_STA_TX_HALF_EMPTY,
++				     ANYKA_SPI_STA_TX_HALF_EMPTY);
++		if (ret)
++			return ret;
++
++		writel(*tx++, as->base + ANYKA_SPI_TXDATA);
++
++		ret = anyka_spi_wait(as, ANYKA_SPI_STA, ANYKA_SPI_STA_BUSY, 0);
++		if (ret)
++			return ret;
++
++		*rx++ = readl(as->base + ANYKA_SPI_RXDATA);
++	}
++
++	return 0;
++}
++
++static u32 anyka_spi_con_div(struct anyka_spi *as, u32 speed_hz)
++{
++	u32 div;
++
++	if (speed_hz != as->speed_hz) {
++		div = DIV_ROUND_UP(as->clk_rate, speed_hz);
++		div = clamp(div, 1, ANYKA_SPI_DIV_MAX);
++
++		as->speed_hz = speed_hz;
++		as->con_div = FIELD_PREP(ANYKA_SPI_CON_DIV, div - 1);
++	}
++
++	return as->con_div;
++}
++
++static int anyka_spi_transfer_one(struct spi_controller *ctlr,
++				  struct spi_device *spi,
++				  struct spi_transfer *xfer)
++{
++	struct anyka_spi *as = spi_controller_get_devdata(ctlr);
++	u32 con = anyka_spi_con_div(as, xfer->speed_hz);
++	int ret;
++
++	if (!xfer->len)
++		return 0;
++
++	if (spi->mode & SPI_CPHA)
++		con |= ANYKA_SPI_CON_CPHA;
++	if (spi->mode & SPI_CPOL)
++		con |= ANYKA_SPI_CON_CPOL;
++	if (!xfer->rx_buf)
++		con |= ANYKA_SPI_CON_TX_ONLY;
++	else if (!xfer->tx_buf)
++		con |= ANYKA_SPI_CON_RX_ONLY;
++
++	anyka_spi_update_con(as, ANYKA_SPI_CON_DIV | ANYKA_SPI_CON_CPHA |
++			     ANYKA_SPI_CON_CPOL | ANYKA_SPI_CON_TX_ONLY |
++			     ANYKA_SPI_CON_RX_ONLY, con);
++
++	if (!xfer->rx_buf)
++		ret = anyka_spi_tx(as, xfer->tx_buf, xfer->len);
++	else if (!xfer->tx_buf)
++		ret = anyka_spi_rx(as, xfer->rx_buf, xfer->len);
++	else
++		ret = anyka_spi_txrx(as, xfer->tx_buf, xfer->rx_buf, xfer->len);
++
++	if (ret)
++		dev_err(&spi->dev, "transfer of %u bytes timed out\n",
++			xfer->len);
++
++	return ret;
++}
++
++/*
++ * The chip select is a GPIO, but the controller moves no data while
++ * ANYKA_SPI_CON_CS is clear. The SPI core calls this function with the
++ * inverse of the chip select state because SPI_CONTROLLER_GPIO_SS is set.
++ */
++static void anyka_spi_set_cs(struct spi_device *spi, bool level)
++{
++	struct anyka_spi *as = spi_controller_get_devdata(spi->controller);
++	bool active = spi->mode & SPI_CS_HIGH ? level : !level;
++
++	anyka_spi_update_con(as, ANYKA_SPI_CON_CS,
++			     active ? ANYKA_SPI_CON_CS : 0);
++}
++
++static size_t anyka_spi_max_transfer_size(struct spi_device *spi)
++{
++	return ANYKA_SPI_CNT_MASK;
++}
++
++static int anyka_spi_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct spi_controller *ctlr;
++	struct anyka_spi *as;
++	struct clk *clk;
++
++	ctlr = devm_spi_alloc_host(dev, sizeof(*as));
++	if (!ctlr)
++		return -ENOMEM;
++
++	as = spi_controller_get_devdata(ctlr);
++
++	as->base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(as->base))
++		return PTR_ERR(as->base);
++
++	clk = devm_clk_get_enabled(dev, NULL);
++	if (IS_ERR(clk))
++		return dev_err_probe(dev, PTR_ERR(clk), "no clock\n");
++
++	as->clk_rate = clk_get_rate(clk);
++	if (!as->clk_rate)
++		return dev_err_probe(dev, -EINVAL, "clock has no rate\n");
++
++	ctlr->mode_bits = SPI_CPOL | SPI_CPHA | SPI_CS_HIGH;
++	ctlr->bits_per_word_mask = SPI_BPW_MASK(8);
++	ctlr->max_speed_hz = as->clk_rate;
++	ctlr->min_speed_hz = DIV_ROUND_UP(as->clk_rate, ANYKA_SPI_DIV_MAX);
++	ctlr->flags = SPI_CONTROLLER_GPIO_SS;
++	ctlr->use_gpio_descriptors = true;
++	ctlr->num_chipselect = 1;
++	ctlr->set_cs = anyka_spi_set_cs;
++	ctlr->transfer_one = anyka_spi_transfer_one;
++	ctlr->max_transfer_size = anyka_spi_max_transfer_size;
++	device_set_node(&ctlr->dev, dev_fwnode(dev));
++
++	writel(0, as->base + ANYKA_SPI_INTEN);
++	writel(ANYKA_SPI_TIMEOUT_MAX, as->base + ANYKA_SPI_TIMEOUT);
++	as->con = ANYKA_SPI_CON_EN | ANYKA_SPI_CON_MASTER |
++		  ANYKA_SPI_CON_TX_ONLY |
++		  anyka_spi_con_div(as, ctlr->min_speed_hz);
++	writel(as->con, as->base + ANYKA_SPI_CON);
++
++	return devm_spi_register_controller(dev, ctlr);
++}
++
++static const struct of_device_id anyka_spi_of_match[] = {
++	{ .compatible = "anyka,ak7802-spi" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, anyka_spi_of_match);
++
++static struct platform_driver anyka_spi_driver = {
++	.probe = anyka_spi_probe,
++	.driver = {
++		.name = "anyka-spi",
++		.of_match_table = anyka_spi_of_match,
++	},
++};
++module_platform_driver(anyka_spi_driver);
++
++MODULE_DESCRIPTION("Anyka AK7802 SPI controller driver");
++MODULE_LICENSE("GPL");

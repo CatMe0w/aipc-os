@@ -4,91 +4,16 @@ Date: Sat, 19 Sep 2026 20:12:32 -0600
 Subject: [PATCH] ASoC: anyka: Add AK7802 audio DAC driver
 
 ---
- arch/arm/boot/dts/anyka/ak7802-netbook.dts |  20 +
- arch/arm/boot/dts/anyka/ak7802.dtsi        |  10 +
- arch/arm/configs/aipc_defconfig            |   5 +
- sound/soc/Kconfig                          |   1 +
- sound/soc/Makefile                         |   1 +
- sound/soc/anyka/Kconfig                    |   8 +
- sound/soc/anyka/Makefile                   |   4 +
- sound/soc/anyka/anyka-dac.c                | 762 +++++++++++++++++++++
- 8 files changed, 811 insertions(+)
+ sound/soc/Kconfig           |   1 +
+ sound/soc/Makefile          |   1 +
+ sound/soc/anyka/Kconfig     |   8 +
+ sound/soc/anyka/Makefile    |   4 +
+ sound/soc/anyka/anyka-dac.c | 724 ++++++++++++++++++++++++++++++++++++
+ 5 files changed, 738 insertions(+)
  create mode 100644 sound/soc/anyka/Kconfig
  create mode 100644 sound/soc/anyka/Makefile
  create mode 100644 sound/soc/anyka/anyka-dac.c
 
-diff --git a/arch/arm/boot/dts/anyka/ak7802-netbook.dts b/arch/arm/boot/dts/anyka/ak7802-netbook.dts
-index 58af93001..5373995c5 100644
---- a/arch/arm/boot/dts/anyka/ak7802-netbook.dts
-+++ b/arch/arm/boot/dts/anyka/ak7802-netbook.dts
-@@ -88,6 +88,12 @@ enet: ethernet {
- 		davicom,no-eeprom;
- 	};
- 
-+	speaker_amp: audio-amplifier {
-+		compatible = "simple-audio-amplifier";
-+		enable-gpios = <&gpio 69 GPIO_ACTIVE_HIGH>;
-+		sound-name-prefix = "Amp";
-+	};
-+
- 	reserved-memory {
- 		#address-cells = <1>;
- 		#size-cells = <1>;
-@@ -170,3 +176,17 @@ &ps2 {
- &l2rng {
- 	status = "okay";
- };
-+
-+&dac {
-+	anyka,model = "AIPC";
-+	anyka,amplifier = <&speaker_amp>;
-+	anyka,widgets = "Speaker", "Speakers",
-+			"Headphone", "Headphone Jack";
-+	anyka,audio-routing = "Amp INL", "HPL",
-+			      "Amp INR", "HPR",
-+			      "Speakers", "Amp OUTL",
-+			      "Speakers", "Amp OUTR",
-+			      "Headphone Jack", "HPL",
-+			      "Headphone Jack", "HPR";
-+	status = "okay";
-+};
-diff --git a/arch/arm/boot/dts/anyka/ak7802.dtsi b/arch/arm/boot/dts/anyka/ak7802.dtsi
-index ecf9a67c0..57cbc4030 100644
---- a/arch/arm/boot/dts/anyka/ak7802.dtsi
-+++ b/arch/arm/boot/dts/anyka/ak7802.dtsi
-@@ -92,6 +92,16 @@ ps2: ps2@20026000 {
- 		status = "disabled";
- 	};
- 
-+	dac: dac@2002e000 {
-+		compatible = "anyka,ak7802-dac";
-+		reg = <0x2002e000 0x10>;
-+		interrupt-parent = <&main_intc>;
-+		interrupts = <10>;
-+		syscon = <&sysctrl>;
-+		anyka,l2-syscon = <&l2ctrl>;
-+		status = "disabled";
-+	};
-+
- 	l2rng: rng@48001580 {
- 		compatible = "anyka,ak7802-l2rng";
- 		reg = <0x48001580 0xa80>;
-diff --git a/arch/arm/configs/aipc_defconfig b/arch/arm/configs/aipc_defconfig
-index c0b25f2a2..22e0625ae 100644
---- a/arch/arm/configs/aipc_defconfig
-+++ b/arch/arm/configs/aipc_defconfig
-@@ -53,6 +53,11 @@ CONFIG_FB=y
- CONFIG_BACKLIGHT_CLASS_DEVICE=y
- CONFIG_FRAMEBUFFER_CONSOLE=y
- CONFIG_FRAMEBUFFER_CONSOLE_LEGACY_ACCELERATION=y
-+CONFIG_SOUND=y
-+CONFIG_SND=y
-+CONFIG_SND_SOC=y
-+CONFIG_SND_SOC_ANYKA_DAC=y
-+CONFIG_SND_SOC_SIMPLE_AMPLIFIER=y
- CONFIG_USB=y
- CONFIG_USB_CH37X_HCD=y
- CONFIG_USB_STORAGE=y
 diff --git a/sound/soc/Kconfig b/sound/soc/Kconfig
 index edfdcbf73..9212f9702 100644
 --- a/sound/soc/Kconfig
@@ -139,10 +64,10 @@ index 000000000..7c253a7c4
 +obj-$(CONFIG_SND_SOC_ANYKA_DAC) += snd-soc-anyka-dac.o
 diff --git a/sound/soc/anyka/anyka-dac.c b/sound/soc/anyka/anyka-dac.c
 new file mode 100644
-index 000000000..8b60c7925
+index 000000000..ac8b4c71b
 --- /dev/null
 +++ b/sound/soc/anyka/anyka-dac.c
-@@ -0,0 +1,762 @@
+@@ -0,0 +1,724 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Anyka AK7802 audio DAC driver.
@@ -153,6 +78,7 @@ index 000000000..8b60c7925
 + */
 +
 +#include <linux/bitfield.h>
++#include <linux/clk.h>
 +#include <linux/delay.h>
 +#include <linux/interrupt.h>
 +#include <linux/io.h>
@@ -175,19 +101,12 @@ index 000000000..8b60c7925
 +
 +#define ANYKA_DAC_SAMPLE_BITS		16
 +
-+#define ANYKA_SYSCTRL_CLKDIV1		0x04
-+#define ANYKA_CLKDIV1_PLL1_MULTIPLIER	GENMASK(5, 0)
-+#define ANYKA_CLKDIV1_PLL1_DIVIDER	GENMASK(20, 17)
 +#define ANYKA_SYSCTRL_CLKDIV2		0x08
 +#define ANYKA_CLKDIV2_DAC_DIVIDER	GENMASK(20, 13)
 +#define ANYKA_CLKDIV2_DAC_CLOCK		BIT(21)
 +#define ANYKA_CLKDIV2_DAC_RESET		BIT(24)
 +#define ANYKA_CLKDIV2_DAC_CLOCK_GATE	BIT(26)
 +#define ANYKA_CLKDIV2_DAC_DATA_CPU	BIT(30)
-+#define ANYKA_SYSCTRL_CLOCK_GATE	0x0c
-+#define ANYKA_CLOCK_GATE_DAC		BIT(1)
-+#define ANYKA_CLOCK_GATE_L2		BIT(3)
-+#define ANYKA_CLOCK_GATE_DAC_RESET	BIT(17)
 +#define ANYKA_SYSCTRL_MULTIFUNC		0x58
 +#define ANYKA_MULTIFUNC_INTERNAL_DAC	BIT(23)
 +#define ANYKA_SYSCTRL_ANALOG1		0x5c
@@ -212,6 +131,12 @@ index 000000000..8b60c7925
 +#define ANYKA_L2_ASSIGN1		0x90
 +#define ANYKA_L2_BUFINTEN		0x9c
 +#define ANYKA_L2_DMAREQ_ENABLE		BIT(0)
++/*
++ * Writing 1 to a request bit starts a buffer DMA, and writing 0 has no
++ * effect. Each write sets the other request bits to 0, because writing back
++ * a 1 that was read can start the DMA of another buffer again.
++ */
++#define ANYKA_L2_REQUEST_MASK		GENMASK(31, 16)
 +#define ANYKA_L2_FRACTION_REQUEST	BIT(9)
 +#define ANYKA_L2_DAC_ASSIGN		GENMASK(29, 27)
 +#define ANYKA_L2_BUFFER_REQUEST		BIT(24 + ANYKA_L2_BUFFER_ID)
@@ -243,9 +168,9 @@ index 000000000..8b60c7925
 +	void __iomem *base;
 +	struct regmap *sysctrl;
 +	struct regmap *l2;
++	struct clk *pll1;
 +	struct snd_pcm_substream *substream;
 +	spinlock_t lock;
-+	unsigned int rate;
 +	unsigned int rate_list[ARRAY_SIZE(anyka_dac_rates)];
 +	unsigned int rate_count;
 +	struct snd_pcm_hw_constraint_list rate_constraint;
@@ -255,12 +180,6 @@ index 000000000..8b60c7925
 +	bool running;
 +};
 +
-+/* Card registration takes the drvdata of the device, the component does not. */
-+static struct anyka_dac *anyka_dac_from_card(struct snd_soc_card *card)
-+{
-+	return snd_soc_card_get_drvdata(card);
-+}
-+
 +static void anyka_dac_update(struct anyka_dac *dac, u32 reg, u32 mask, u32 set)
 +{
 +	u32 value = readl(dac->base + reg);
@@ -268,22 +187,10 @@ index 000000000..8b60c7925
 +	writel((value & ~mask) | set, dac->base + reg);
 +}
 +
-+static unsigned long anyka_dac_pll1_rate(struct anyka_dac *dac)
-+{
-+	unsigned long rate;
-+	u32 clkdiv1;
-+
-+	if (regmap_read(dac->sysctrl, ANYKA_SYSCTRL_CLKDIV1, &clkdiv1))
-+		return 0;
-+
-+	rate = 4000000UL * (62 + FIELD_GET(ANYKA_CLKDIV1_PLL1_MULTIPLIER, clkdiv1));
-+	return rate / (1 + FIELD_GET(ANYKA_CLKDIV1_PLL1_DIVIDER, clkdiv1));
-+}
-+
 +static int anyka_dac_find_divider(struct anyka_dac *dac, unsigned int rate,
 +				  unsigned int *out_osr, unsigned int *out_div)
 +{
-+	unsigned long pll1 = anyka_dac_pll1_rate(dac);
++	unsigned long pll1 = clk_get_rate(dac->pll1);
 +	unsigned int best_error = UINT_MAX;
 +	unsigned int best_osr = 0;
 +	unsigned int div_min;
@@ -358,16 +265,17 @@ index 000000000..8b60c7925
 +{
 +	regmap_update_bits(dac->l2, ANYKA_L2_ASSIGN1, ANYKA_L2_DAC_ASSIGN,
 +			   FIELD_PREP(ANYKA_L2_DAC_ASSIGN, ANYKA_L2_BUFFER_ID));
-+	regmap_update_bits(dac->l2, ANYKA_L2_DMAREQ,
-+			   ANYKA_L2_FRACTION_REQUEST | ANYKA_L2_DMAREQ_ENABLE,
-+			   ANYKA_L2_DMAREQ_ENABLE);
++	regmap_write_bits(dac->l2, ANYKA_L2_DMAREQ,
++			  ANYKA_L2_FRACTION_REQUEST | ANYKA_L2_DMAREQ_ENABLE |
++			  ANYKA_L2_REQUEST_MASK,
++			  ANYKA_L2_DMAREQ_ENABLE);
 +	regmap_update_bits(dac->l2, ANYKA_L2_CONF1,
 +			   ANYKA_L2_BUFFER_FROM_MEMORY |
 +			   ANYKA_L2_BUFFER_DMA_VALID | ANYKA_L2_BUFFER_VALID,
 +			   ANYKA_L2_BUFFER_FROM_MEMORY |
 +			   ANYKA_L2_BUFFER_DMA_VALID | ANYKA_L2_BUFFER_VALID);
-+	regmap_update_bits(dac->l2, ANYKA_L2_CONF1, ANYKA_L2_BUFFER_CLEAR,
-+			   ANYKA_L2_BUFFER_CLEAR);
++	regmap_write_bits(dac->l2, ANYKA_L2_CONF1, ANYKA_L2_BUFFER_CLEAR,
++			  ANYKA_L2_BUFFER_CLEAR);
 +}
 +
 +/* Call with the lock held. */
@@ -382,10 +290,10 @@ index 000000000..8b60c7925
 +			   ANYKA_L2_BUFFER_FROM_MEMORY |
 +			   ANYKA_L2_BUFFER_DMA_VALID | ANYKA_L2_BUFFER_VALID);
 +	dma_wmb();
-+	regmap_update_bits(dac->l2, ANYKA_L2_DMAREQ,
-+			   ANYKA_L2_FRACTION_REQUEST | ANYKA_L2_DMAREQ_ENABLE |
-+			   ANYKA_L2_BUFFER_REQUEST,
-+			   ANYKA_L2_DMAREQ_ENABLE | ANYKA_L2_BUFFER_REQUEST);
++	regmap_write_bits(dac->l2, ANYKA_L2_DMAREQ,
++			  ANYKA_L2_FRACTION_REQUEST | ANYKA_L2_DMAREQ_ENABLE |
++			  ANYKA_L2_REQUEST_MASK,
++			  ANYKA_L2_DMAREQ_ENABLE | ANYKA_L2_BUFFER_REQUEST);
 +	regmap_update_bits(dac->l2, ANYKA_L2_BUFINTEN, ANYKA_L2_BUFFER_INTEN,
 +			   ANYKA_L2_BUFFER_INTEN);
 +}
@@ -394,12 +302,13 @@ index 000000000..8b60c7925
 +static void anyka_dac_l2_stop(struct anyka_dac *dac)
 +{
 +	regmap_update_bits(dac->l2, ANYKA_L2_BUFINTEN, ANYKA_L2_BUFFER_INTEN, 0);
-+	regmap_update_bits(dac->l2, ANYKA_L2_DMAREQ,
-+			   ANYKA_L2_BUFFER_REQUEST | ANYKA_L2_DMAREQ_ENABLE,
-+			   ANYKA_L2_DMAREQ_ENABLE);
++	regmap_write_bits(dac->l2, ANYKA_L2_DMAREQ,
++			  ANYKA_L2_FRACTION_REQUEST | ANYKA_L2_REQUEST_MASK |
++			  ANYKA_L2_DMAREQ_ENABLE,
++			  ANYKA_L2_DMAREQ_ENABLE);
 +	regmap_write(dac->l2, ANYKA_L2_DMA_COUNT, 0);
-+	regmap_update_bits(dac->l2, ANYKA_L2_CONF1, ANYKA_L2_BUFFER_CLEAR,
-+			   ANYKA_L2_BUFFER_CLEAR);
++	regmap_write_bits(dac->l2, ANYKA_L2_CONF1, ANYKA_L2_BUFFER_CLEAR,
++			  ANYKA_L2_BUFFER_CLEAR);
 +}
 +
 +static irqreturn_t anyka_dac_l2_irq(int irq, void *data)
@@ -456,7 +365,7 @@ index 000000000..8b60c7925
 +static int anyka_dac_pcm_new(struct snd_soc_component *component,
 +			     struct snd_soc_pcm_runtime *rtd)
 +{
-+	struct anyka_dac *dac = anyka_dac_from_card(rtd->card);
++	struct anyka_dac *dac = snd_soc_card_get_drvdata(rtd->card);
 +
 +	snd_pcm_set_managed_buffer_all(rtd->pcm, SNDRV_DMA_TYPE_DEV, dac->dev,
 +				       ANYKA_DAC_BUFFER_BYTES_MAX,
@@ -468,7 +377,7 @@ index 000000000..8b60c7925
 +			      struct snd_pcm_substream *substream)
 +{
 +	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
-+	struct anyka_dac *dac = anyka_dac_from_card(rtd->card);
++	struct anyka_dac *dac = snd_soc_card_get_drvdata(rtd->card);
 +	unsigned int osr, divider, i;
 +	int ret;
 +
@@ -511,16 +420,14 @@ index 000000000..8b60c7925
 +				 struct snd_pcm_substream *substream)
 +{
 +	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
-+	struct anyka_dac *dac = anyka_dac_from_card(rtd->card);
++	struct anyka_dac *dac = snd_soc_card_get_drvdata(rtd->card);
 +	unsigned long flags;
 +	int ret;
 +
-+	/* A second stream finds the widgets powered and gets no power event. */
-+	regmap_update_bits(dac->sysctrl, ANYKA_SYSCTRL_CLOCK_GATE,
-+			   ANYKA_CLOCK_GATE_DAC | ANYKA_CLOCK_GATE_L2, 0);
++	/* DAPM PRE_PMU runs after prepare() on the first stream. */
 +	regmap_update_bits(dac->sysctrl, ANYKA_SYSCTRL_CLKDIV2,
 +			   ANYKA_CLKDIV2_DAC_CLOCK, ANYKA_CLKDIV2_DAC_CLOCK);
-+	ret = anyka_dac_set_rate(dac, dac->rate);
++	ret = anyka_dac_set_rate(dac, substream->runtime->rate);
 +	if (ret)
 +		return ret;
 +
@@ -538,7 +445,7 @@ index 000000000..8b60c7925
 +				 struct snd_pcm_substream *substream, int cmd)
 +{
 +	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
-+	struct anyka_dac *dac = anyka_dac_from_card(rtd->card);
++	struct anyka_dac *dac = snd_soc_card_get_drvdata(rtd->card);
 +	unsigned long flags;
 +
 +	switch (cmd) {
@@ -552,18 +459,15 @@ index 000000000..8b60c7925
 +					dac->position);
 +		spin_unlock_irqrestore(&dac->lock, flags);
 +		anyka_dac_update(dac, ANYKA_DAC_CONFIG, ANYKA_DAC_CONFIG_MUTE, 0);
-+		regmap_update_bits(dac->sysctrl, ANYKA_SYSCTRL_ANALOG1,
-+				   ANYKA_ANALOG1_QUIET_START, 0);
 +
 +		break;
 +	case SNDRV_PCM_TRIGGER_STOP:
 +	case SNDRV_PCM_TRIGGER_SUSPEND:
 +	case SNDRV_PCM_TRIGGER_PAUSE_PUSH:
-+		anyka_dac_update(dac, ANYKA_DAC_CONFIG, ANYKA_DAC_CONFIG_MUTE,
-+				 ANYKA_DAC_CONFIG_MUTE);
-+		regmap_update_bits(dac->sysctrl, ANYKA_SYSCTRL_ANALOG1,
-+				   ANYKA_ANALOG1_QUIET_START,
-+				   ANYKA_ANALOG1_QUIET_START);
++		/*
++		 * Muting here steps the output while the amplifier is on. The
++		 * cleared L2 buffer feeds zeros until the power down mutes.
++		 */
 +		spin_lock_irqsave(&dac->lock, flags);
 +		dac->running = false;
 +		anyka_dac_l2_stop(dac);
@@ -580,7 +484,7 @@ index 000000000..8b60c7925
 +					       struct snd_pcm_substream *substream)
 +{
 +	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
-+	struct anyka_dac *dac = anyka_dac_from_card(rtd->card);
++	struct anyka_dac *dac = snd_soc_card_get_drvdata(rtd->card);
 +	unsigned long flags;
 +	unsigned int position;
 +
@@ -594,22 +498,16 @@ index 000000000..8b60c7925
 +static int anyka_dac_power_event(struct snd_soc_dapm_widget *w,
 +				 struct snd_kcontrol *kcontrol, int event)
 +{
-+	struct anyka_dac *dac = anyka_dac_from_card(snd_soc_dapm_to_card(w->dapm));
++	struct snd_soc_card *card = snd_soc_dapm_to_card(w->dapm);
++	struct anyka_dac *dac = snd_soc_card_get_drvdata(card);
 +
 +	switch (event) {
 +	case SND_SOC_DAPM_PRE_PMU:
-+		regmap_update_bits(dac->sysctrl, ANYKA_SYSCTRL_CLOCK_GATE,
-+				   ANYKA_CLOCK_GATE_DAC | ANYKA_CLOCK_GATE_L2, 0);
 +		regmap_update_bits(dac->sysctrl, ANYKA_SYSCTRL_CLKDIV2,
 +				   ANYKA_CLKDIV2_DAC_CLOCK |
 +				   ANYKA_CLKDIV2_DAC_DATA_CPU,
 +				   ANYKA_CLKDIV2_DAC_CLOCK |
 +				   ANYKA_CLKDIV2_DAC_DATA_CPU);
-+		regmap_update_bits(dac->sysctrl, ANYKA_SYSCTRL_CLOCK_GATE,
-+				   ANYKA_CLOCK_GATE_DAC_RESET,
-+				   ANYKA_CLOCK_GATE_DAC_RESET);
-+		regmap_update_bits(dac->sysctrl, ANYKA_SYSCTRL_CLOCK_GATE,
-+				   ANYKA_CLOCK_GATE_DAC_RESET, 0);
 +		regmap_update_bits(dac->sysctrl, ANYKA_SYSCTRL_CLKDIV2,
 +				   ANYKA_CLKDIV2_DAC_RESET, 0);
 +		regmap_update_bits(dac->sysctrl, ANYKA_SYSCTRL_CLKDIV2,
@@ -651,8 +549,27 @@ index 000000000..8b60c7925
 +				   ANYKA_ANALOG1_PD_ICCORE |
 +				   ANYKA_ANALOG1_PD_I2V |
 +				   ANYKA_ANALOG1_PD_D2S, 0);
++		regmap_update_bits(dac->sysctrl, ANYKA_SYSCTRL_ANALOG1,
++				   ANYKA_ANALOG1_PD_HP | ANYKA_ANALOG1_HP_INPUT,
++				   FIELD_PREP(ANYKA_ANALOG1_HP_INPUT,
++					      ANYKA_ANALOG1_HP_INPUT_DAC));
++		usleep_range(10000, 11000);
++		regmap_update_bits(dac->sysctrl, ANYKA_SYSCTRL_ANALOG1,
++				   ANYKA_ANALOG1_QUIET_START, 0);
 +		break;
 +	case SND_SOC_DAPM_POST_PMD:
++		/*
++		 * The amplifier is off at this point, but it takes time to stop
++		 * passing the output. Without this wait the power down pops.
++		 */
++		usleep_range(10000, 11000);
++		regmap_update_bits(dac->sysctrl, ANYKA_SYSCTRL_ANALOG1,
++				   ANYKA_ANALOG1_QUIET_START,
++				   ANYKA_ANALOG1_QUIET_START);
++		regmap_update_bits(dac->sysctrl, ANYKA_SYSCTRL_ANALOG1,
++				   ANYKA_ANALOG1_PD_HP | ANYKA_ANALOG1_HP_INPUT,
++				   ANYKA_ANALOG1_PD_HP);
++		/* Leave PD_REFERENCE cleared; anyka-battery shares it for ADC1. */
 +		regmap_update_bits(dac->sysctrl, ANYKA_SYSCTRL_ANALOG1,
 +				   ANYKA_ANALOG1_PD_ICCORE |
 +				   ANYKA_ANALOG1_PD_I2V |
@@ -673,31 +590,6 @@ index 000000000..8b60c7925
 +				   ANYKA_CLKDIV2_DAC_CLOCK |
 +				   ANYKA_CLKDIV2_DAC_CLOCK_GATE,
 +				   ANYKA_CLKDIV2_DAC_CLOCK_GATE);
-+		regmap_update_bits(dac->sysctrl, ANYKA_SYSCTRL_CLOCK_GATE,
-+				   ANYKA_CLOCK_GATE_DAC,
-+				   ANYKA_CLOCK_GATE_DAC);
-+		break;
-+	}
-+
-+	return 0;
-+}
-+
-+static int anyka_dac_headphone_event(struct snd_soc_dapm_widget *w,
-+				     struct snd_kcontrol *kcontrol, int event)
-+{
-+	struct anyka_dac *dac = anyka_dac_from_card(snd_soc_dapm_to_card(w->dapm));
-+
-+	switch (event) {
-+	case SND_SOC_DAPM_POST_PMU:
-+		regmap_update_bits(dac->sysctrl, ANYKA_SYSCTRL_ANALOG1,
-+				   ANYKA_ANALOG1_PD_HP | ANYKA_ANALOG1_HP_INPUT,
-+				   FIELD_PREP(ANYKA_ANALOG1_HP_INPUT,
-+					      ANYKA_ANALOG1_HP_INPUT_DAC));
-+		break;
-+	case SND_SOC_DAPM_PRE_PMD:
-+		regmap_update_bits(dac->sysctrl, ANYKA_SYSCTRL_ANALOG1,
-+				   ANYKA_ANALOG1_PD_HP | ANYKA_ANALOG1_HP_INPUT,
-+				   ANYKA_ANALOG1_PD_HP);
 +		break;
 +	}
 +
@@ -708,17 +600,13 @@ index 000000000..8b60c7925
 +	SND_SOC_DAPM_DAC_E("DAC", "Playback", SND_SOC_NOPM, 0, 0,
 +			   anyka_dac_power_event,
 +			   SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
-+	SND_SOC_DAPM_OUT_DRV_E("Headphone Driver", SND_SOC_NOPM, 0, 0, NULL, 0,
-+			       anyka_dac_headphone_event,
-+			       SND_SOC_DAPM_POST_PMU | SND_SOC_DAPM_PRE_PMD),
 +	SND_SOC_DAPM_OUTPUT("HPL"),
 +	SND_SOC_DAPM_OUTPUT("HPR"),
 +};
 +
 +static const struct snd_soc_dapm_route anyka_dac_routes[] = {
-+	{ "Headphone Driver", NULL, "DAC" },
-+	{ "HPL", NULL, "Headphone Driver" },
-+	{ "HPR", NULL, "Headphone Driver" },
++	{ "HPL", NULL, "DAC" },
++	{ "HPR", NULL, "DAC" },
 +};
 +
 +static const struct snd_soc_component_driver anyka_dac_component = {
@@ -735,27 +623,6 @@ index 000000000..8b60c7925
 +	.legacy_dai_naming	= 1,
 +};
 +
-+static int anyka_dac_hw_params(struct snd_pcm_substream *substream,
-+			       struct snd_pcm_hw_params *params,
-+			       struct snd_soc_dai *dai)
-+{
-+	struct anyka_dac *dac = anyka_dac_from_card(dai->component->card);
-+	unsigned int osr, divider;
-+	int ret;
-+
-+	ret = anyka_dac_find_divider(dac, params_rate(params), &osr, &divider);
-+	if (ret)
-+		return ret;
-+
-+	dac->rate = params_rate(params);
-+
-+	return 0;
-+}
-+
-+static const struct snd_soc_dai_ops anyka_dac_dai_ops = {
-+	.hw_params	= anyka_dac_hw_params,
-+};
-+
 +static struct snd_soc_dai_driver anyka_dac_dai = {
 +	.playback = {
 +		.stream_name	= "Playback",
@@ -766,7 +633,6 @@ index 000000000..8b60c7925
 +		.rate_max	= 48000,
 +		.formats	= SNDRV_PCM_FMTBIT_S32_LE,
 +	},
-+	.ops = &anyka_dac_dai_ops,
 +};
 +
 +static struct snd_soc_dai_link *anyka_dac_create_link(struct device *dev)
@@ -788,11 +654,18 @@ index 000000000..8b60c7925
 +
 +	link->name = "dac";
 +	link->stream_name = "DAC PCM";
++	/* Idle output reaches the speakers as noise, so power down at once. */
++	link->ignore_pmdown_time = 1;
 +	link->cpus->dai_name = dev_name(dev);
 +	link->platforms->name = dev_name(dev);
 +	link->playback_only = 1;
 +
 +	return link;
++}
++
++static void anyka_dac_put_node(void *node)
++{
++	of_node_put(node);
 +}
 +
 +static int anyka_dac_create_card(struct anyka_dac *dac)
@@ -822,6 +695,10 @@ index 000000000..8b60c7925
 +
 +	aux->dlc.of_node = of_parse_phandle(dev->of_node, "anyka,amplifier", 0);
 +	if (aux->dlc.of_node) {
++		ret = devm_add_action_or_reset(dev, anyka_dac_put_node,
++					       aux->dlc.of_node);
++		if (ret)
++			return ret;
 +		card->aux_dev = aux;
 +		card->num_aux_devs = 1;
 +	}
@@ -838,6 +715,7 @@ index 000000000..8b60c7925
 +	if (ret)
 +		return ret;
 +
++	/* Card registration takes the drvdata of the device, so use the card. */
 +	snd_soc_card_set_drvdata(card, dac);
 +
 +	return devm_snd_soc_register_card(dev, card);
@@ -847,6 +725,7 @@ index 000000000..8b60c7925
 +{
 +	struct device *dev = &pdev->dev;
 +	struct anyka_dac *dac;
++	struct clk *l2_clk;
 +	int irq, ret;
 +
 +	dac = devm_kzalloc(dev, sizeof(*dac), GFP_KERNEL);
@@ -870,6 +749,14 @@ index 000000000..8b60c7925
 +	if (IS_ERR(dac->l2))
 +		return dev_err_probe(dev, PTR_ERR(dac->l2),
 +				     "no L2 controller\n");
++
++	dac->pll1 = devm_clk_get(dev, "pll1");
++	if (IS_ERR(dac->pll1))
++		return dev_err_probe(dev, PTR_ERR(dac->pll1), "no PLL1 clock\n");
++
++	l2_clk = devm_clk_get_enabled(dev, "l2");
++	if (IS_ERR(l2_clk))
++		return dev_err_probe(dev, PTR_ERR(l2_clk), "no L2 clock\n");
 +
 +	irq = platform_get_irq(pdev, 0);
 +	if (irq < 0)

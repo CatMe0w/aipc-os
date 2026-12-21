@@ -1,0 +1,1232 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: CatMe0w <CatMe0w@live.cn>
+Date: Wed, 15 Apr 2026 00:28:26 +0800
+Subject: [PATCH] usb: ch374: Add WCH CH374 USB HCD
+
+---
+ drivers/usb/Makefile         |    1 +
+ drivers/usb/host/Kconfig     |   10 +
+ drivers/usb/host/Makefile    |    1 +
+ drivers/usb/host/ch374-hcd.c | 1168 ++++++++++++++++++++++++++++++++++
+ 4 files changed, 1180 insertions(+)
+ create mode 100644 drivers/usb/host/ch374-hcd.c
+
+diff --git a/drivers/usb/Makefile b/drivers/usb/Makefile
+index eecbd631f..f752dcbe6 100644
+--- a/drivers/usb/Makefile
++++ b/drivers/usb/Makefile
+@@ -33,6 +33,7 @@ obj-$(CONFIG_USB_FSL_USB2)	+= host/
+ obj-$(CONFIG_USB_FOTG210_HCD)	+= host/
+ obj-$(CONFIG_USB_MAX3421_HCD)	+= host/
+ obj-$(CONFIG_USB_XEN_HCD)	+= host/
++obj-$(CONFIG_USB_CH374_HCD)	+= host/
+ 
+ obj-$(CONFIG_USB_C67X00_HCD)	+= c67x00/
+ 
+diff --git a/drivers/usb/host/Kconfig b/drivers/usb/host/Kconfig
+index 10cff12a3..5b12f5cdb 100644
+--- a/drivers/usb/host/Kconfig
++++ b/drivers/usb/host/Kconfig
+@@ -389,6 +389,16 @@ config USB_ISP116X_HCD
+ 	  To compile this driver as a module, choose M here: the
+ 	  module will be called isp116x-hcd.
+ 
++config USB_CH374_HCD
++	tristate "WCH CH374 HCD (USB-over-SPI) support"
++	depends on USB && SPI
++	help
++	  The WCH CH374 is a full-speed USB host controller with a three
++	  port root hub, attached over SPI.
++
++	  To compile this driver as a module, choose M here: the module will
++	  be called ch374-hcd.
++
+ config USB_MAX3421_HCD
+ 	tristate "MAX3421 HCD (USB-over-SPI) support"
+ 	depends on USB && SPI
+diff --git a/drivers/usb/host/Makefile b/drivers/usb/host/Makefile
+index 174580c12..a6ec32577 100644
+--- a/drivers/usb/host/Makefile
++++ b/drivers/usb/host/Makefile
+@@ -37,6 +37,7 @@ ifneq ($(CONFIG_USB_XHCI_SIDEBAND),)
+ endif
+ 
+ obj-$(CONFIG_USB_PCI)	+= pci-quirks.o
++obj-$(CONFIG_USB_CH374_HCD)	+= ch374-hcd.o
+ 
+ obj-$(CONFIG_USB_EHCI_HCD)	+= ehci-hcd.o
+ obj-$(CONFIG_USB_EHCI_PCI)	+= ehci-pci.o
+diff --git a/drivers/usb/host/ch374-hcd.c b/drivers/usb/host/ch374-hcd.c
+new file mode 100644
+index 000000000..6a5936195
+--- /dev/null
++++ b/drivers/usb/host/ch374-hcd.c
+@@ -0,0 +1,1168 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * WCH CH374 USB host controller driver
++ *
++ * Copyright (C) 2026 CatMe0w
++ *
++ * The structure follows max3421-hcd.c. The register layout and the chip
++ * initialization are from the WCH CH37x Linux driver:
++ * Copyright (C) 2024 Nanjing Qinheng Microelectronics Co., Ltd.
++ */
++
++#include <linux/bits.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/interrupt.h>
++#include <linux/iopoll.h>
++#include <linux/irq.h>
++#include <linux/kthread.h>
++#include <linux/module.h>
++#include <linux/slab.h>
++#include <linux/spi/spi.h>
++#include <linux/usb.h>
++#include <linux/usb/hcd.h>
++
++#define CH374_CMD_READ			0xc0
++#define CH374_CMD_WRITE			0x80
++
++#define CH374_REG_HUB_SETUP		0x02
++#define CH374_REG_HUB_CTRL		0x03
++#define CH374_REG_SYS_CTRL		0x05
++#define CH374_SYS_CTRL_RESET		BIT(3)
++#define CH374_SYS_CTRL_OE_POLAR		BIT(6)
++#define CH374_REG_USB_SETUP		0x06
++#define CH374_USB_SETUP_LOW_SPEED	BIT(5)
++#define CH374_USB_SETUP_AUTO_SOF	BIT(6)
++#define CH374_USB_SETUP_HOST		BIT(7)
++#define CH374_REG_INTER_EN		0x07
++#define CH374_REG_USB_ADDR		0x08
++#define CH374_REG_INTER_FLAG		0x09
++#define CH374_INT_TRANSFER		BIT(0)
++#define CH374_INT_DEV_DETECT		BIT(1)
++#define CH374_INT_SUSPEND		BIT(2)
++#define CH374_INT_ALL			GENMASK(3, 0)
++#define CH374_INT_PAUSE			BIT(4)
++#define CH374_INT_HUB0_DX_IN		BIT(7)
++#define CH374_REG_USB_STATUS		0x0a
++#define CH374_STATUS_PID		GENMASK(3, 0)
++#define CH374_STATUS_TOG_MATCH		BIT(4)
++#define CH374_REG_USB_LENGTH		0x0b
++#define CH374_REG_HOST_PID		0x0d
++#define CH374_REG_HOST_CTRL		0x0e
++#define CH374_HOST_CTRL_START		BIT(3)
++#define CH374_HOST_CTRL_TX_TOG		BIT(6)
++#define CH374_HOST_CTRL_RX_TOG		BIT(7)
++
++#define CH374_RAM_HOST_TX		0x40
++#define CH374_RAM_HOST_RX		0xc0
++#define CH374_FIFO_SIZE			64
++
++/* Port control bits, shifted by ch374_port.shift */
++#define CH374_PORT_EN			BIT(0)
++#define CH374_PORT_RESET		BIT(1)
++#define CH374_PORT_LOW_SPEED		BIT(2)
++#define CH374_PORT_ATTACH		BIT(3)
++
++#define CH374_NUM_PORTS			3
++
++/* The chip takes the PID code, which is the low nibble of the PID byte. */
++#define CH374_PID(pid)			((pid) & 0x0f)
++#define CH374_PID_IS_DATA(pid)		(((pid) & 0x07) == 0x03)
++
++#define CH374_FAST_NAKS			5
++#define CH374_MAX_RETRIES		3
++
++/*
++ * After CH374_IDLE_MS without data, an interrupt endpoint is polled every
++ * CH374_IDLE_POLL_MS instead of every interval.
++ */
++#define CH374_IDLE_MS			1000
++#define CH374_IDLE_POLL_MS		30
++
++/*
++ * A transaction usually completes within 50 us. Polling INT# for up to this
++ * time uses less CPU time than the sleep, the interrupt and the wakeup.
++ */
++#define CH374_INT_POLL_US		200
++
++struct ch374_port {
++	u8 reg;
++	u8 shift;
++	u8 dx_reg;	/* D+ level at full-speed polarity, 1 = full speed */
++	u8 dx_bit;
++};
++
++static const struct ch374_port ch374_ports[CH374_NUM_PORTS] = {
++	{ CH374_REG_HUB_SETUP, 0, CH374_REG_INTER_FLAG, CH374_INT_HUB0_DX_IN },
++	{ CH374_REG_HUB_CTRL, 0, CH374_REG_HUB_SETUP, BIT(4) },
++	{ CH374_REG_HUB_CTRL, 4, CH374_REG_HUB_SETUP, BIT(5) },
++};
++
++enum ch374_todo {
++	CH374_IRQ_PENDING,
++	CH374_CHECK_CONNECT,
++	CH374_CHECK_UNLINK,
++	CH374_SCHEDULE,
++	CH374_RESET_PORT,	/* one bit for each port */
++	CH374_IRQ_DISABLED = CH374_RESET_PORT + CH374_NUM_PORTS,
++};
++
++#define CH374_RESET_PORTS	GENMASK(CH374_IRQ_DISABLED - 1, CH374_RESET_PORT)
++#define CH374_WORK		GENMASK(CH374_IRQ_DISABLED - 1, 0)
++
++enum ch374_stage {
++	CH374_STAGE_SETUP,
++	CH374_STAGE_DATA,
++	CH374_STAGE_STATUS,
++};
++
++struct ch374_ep {
++	struct usb_host_endpoint *ep;
++	struct list_head ep_list;
++	enum ch374_stage stage;
++	bool started;		/* the first URB has started */
++	unsigned int naks;	/* cleared only when a transaction succeeds */
++	unsigned int retries;
++	ktime_t next_poll;
++	ktime_t poll_from;
++};
++
++struct ch374_hcd {
++	spinlock_t lock;	/* ep_list, ports and URB lists */
++	struct spi_device *spi;
++	struct gpio_desc *int_gpio;
++	struct task_struct *thread;
++	unsigned long todo;
++
++	struct list_head ep_list;
++	struct usb_port_status ports[CH374_NUM_PORTS];
++
++	/* The fields below are used only by the thread. */
++	struct urb *curr_urb;
++	int urb_done;		/* > 0: no error, < 0: errno */
++	unsigned int curr_len;	/* length of the OUT packet in flight */
++	bool curr_in;
++	int addr;		/* REG_USB_ADDR */
++	int speed;		/* speed set in REG_USB_SETUP */
++	ktime_t next_poll;
++
++	u8 buf[2 + CH374_FIFO_SIZE] ____cacheline_aligned;
++};
++
++static inline struct ch374_hcd *hcd_to_ch374(struct usb_hcd *hcd)
++{
++	return (struct ch374_hcd *)hcd->hcd_priv;
++}
++
++static inline struct usb_hcd *ch374_to_hcd(struct ch374_hcd *ch)
++{
++	return container_of((void *)ch, struct usb_hcd, hcd_priv);
++}
++
++static void ch374_write(struct ch374_hcd *ch, u8 reg, const void *data,
++			size_t len)
++{
++	ch->buf[0] = reg;
++	ch->buf[1] = CH374_CMD_WRITE;
++	memcpy(&ch->buf[2], data, len);
++	spi_write(ch->spi, ch->buf, 2 + len);
++}
++
++static void ch374_write_reg(struct ch374_hcd *ch, u8 reg, u8 val)
++{
++	ch374_write(ch, reg, &val, 1);
++}
++
++/* Consecutive registers and buffer bytes are read in one message. */
++static void ch374_read(struct ch374_hcd *ch, u8 reg, void *data, size_t len)
++{
++	struct spi_transfer xfers[] = {
++		{ .tx_buf = ch->buf, .len = 2 },
++		{ .rx_buf = &ch->buf[2], .len = len },
++	};
++
++	ch->buf[0] = reg;
++	ch->buf[1] = CH374_CMD_READ;
++	spi_sync_transfer(ch->spi, xfers, ARRAY_SIZE(xfers));
++	memcpy(data, &ch->buf[2], len);
++}
++
++static u8 ch374_read_reg(struct ch374_hcd *ch, u8 reg)
++{
++	u8 val;
++
++	ch374_read(ch, reg, &val, 1);
++	return val;
++}
++
++static void ch374_set_addr(struct ch374_hcd *ch, int addr)
++{
++	if (ch->addr == addr)
++		return;
++
++	ch374_write_reg(ch, CH374_REG_USB_ADDR, addr);
++	ch->addr = addr;
++}
++
++static void ch374_set_speed(struct ch374_hcd *ch, int speed)
++{
++	u8 val = CH374_USB_SETUP_HOST | CH374_USB_SETUP_AUTO_SOF;
++
++	if (ch->speed == speed)
++		return;
++
++	if (speed == USB_SPEED_LOW)
++		val |= CH374_USB_SETUP_LOW_SPEED;
++
++	ch374_write_reg(ch, CH374_REG_USB_SETUP, val);
++	ch->speed = speed;
++}
++
++static void ch374_start_packet(struct usb_hcd *hcd)
++{
++	struct ch374_hcd *ch = hcd_to_ch374(hcd);
++	struct urb *urb = ch->curr_urb;
++	struct ch374_ep *cep = urb->ep->hcpriv;
++	struct usb_device *udev = urb->dev;
++	int epnum = usb_pipeendpoint(urb->pipe);
++	u8 regs[2];	/* REG_HOST_PID, REG_HOST_CTRL */
++	unsigned int len;
++	bool toggle;
++	u8 pid;
++
++	ch374_set_addr(ch, udev->devnum);
++	ch374_set_speed(ch, udev->speed);
++
++	switch (cep->stage) {
++	case CH374_STAGE_SETUP:
++		ch374_write(ch, CH374_RAM_HOST_TX, urb->setup_packet, 8);
++		ch374_write_reg(ch, CH374_REG_USB_LENGTH, 8);
++		ch->curr_in = false;
++		pid = USB_PID_SETUP;
++		toggle = false;
++		break;
++
++	case CH374_STAGE_DATA:
++		ch->curr_in = usb_urb_dir_in(urb);
++		if (ch->curr_in) {
++			pid = USB_PID_IN;
++		} else {
++			len = min(urb->transfer_buffer_length - urb->actual_length,
++				  usb_maxpacket(udev, urb->pipe));
++			if (len)
++				ch374_write(ch, CH374_RAM_HOST_TX,
++					    urb->transfer_buffer + urb->actual_length,
++					    len);
++			ch374_write_reg(ch, CH374_REG_USB_LENGTH, len);
++			ch->curr_len = len;
++			pid = USB_PID_OUT;
++		}
++		toggle = usb_gettoggle(udev, epnum, !ch->curr_in);
++		break;
++
++	case CH374_STAGE_STATUS:
++	default:
++		ch->curr_in = !usb_urb_dir_in(urb) ||
++			      !urb->transfer_buffer_length;
++		if (ch->curr_in) {
++			pid = USB_PID_IN;
++		} else {
++			ch374_write_reg(ch, CH374_REG_USB_LENGTH, 0);
++			pid = USB_PID_OUT;
++		}
++		toggle = true;
++		break;
++	}
++
++	regs[0] = CH374_PID(pid) << 4 | epnum;
++	regs[1] = CH374_HOST_CTRL_START;
++	if (toggle)
++		regs[1] |= CH374_HOST_CTRL_TX_TOG | CH374_HOST_CTRL_RX_TOG;
++	ch374_write(ch, CH374_REG_HOST_PID, regs, sizeof(regs));
++}
++
++/*
++ * The chip does not retry a NAK, so each retry costs a full transaction on
++ * SPI. After CH374_FAST_NAKS retries, an interrupt endpoint is retried once
++ * per interval and other endpoints once per millisecond.
++ */
++static void ch374_hold_off(struct ch374_hcd *ch, unsigned int ms)
++{
++	struct urb *urb = ch->curr_urb;
++	struct ch374_ep *cep = urb->ep->hcpriv;
++
++	cep->next_poll = ktime_add_ms(ktime_get(), ms);
++	/*
++	 * A wakeup for another endpoint can poll this one up to a quarter
++	 * interval early, so endpoints with the same interval share wakeups.
++	 */
++	cep->poll_from = ktime_sub_us(cep->next_poll, ms * USEC_PER_MSEC / 4);
++	ch->curr_urb = NULL;
++}
++
++/* Return true when the packet must be sent again now. */
++static bool ch374_nak(struct ch374_hcd *ch)
++{
++	struct urb *urb = ch->curr_urb;
++	struct ch374_ep *cep = urb->ep->hcpriv;
++	unsigned int interval;
++
++	if (cep->naks++ < CH374_FAST_NAKS)
++		return true;
++
++	if (usb_pipeint(urb->pipe)) {
++		interval = max(urb->interval, 1);
++		if (cep->naks > CH374_FAST_NAKS + CH374_IDLE_MS / interval)
++			interval = max(interval, CH374_IDLE_POLL_MS);
++		ch374_hold_off(ch, interval);
++	} else {
++		ch374_hold_off(ch, 1);
++	}
++
++	return false;
++}
++
++static void ch374_error(struct ch374_hcd *ch, int err)
++{
++	struct ch374_ep *cep = ch->curr_urb->ep->hcpriv;
++
++	if (++cep->retries < CH374_MAX_RETRIES)
++		ch374_hold_off(ch, 1);
++	else
++		ch->urb_done = err;
++}
++
++/* Return true when the IN data stage is complete. */
++static bool ch374_recv(struct ch374_hcd *ch, unsigned int len)
++{
++	struct urb *urb = ch->curr_urb;
++	unsigned int maxp = usb_maxpacket(urb->dev, urb->pipe);
++
++	if (len > maxp ||
++	    len > urb->transfer_buffer_length - urb->actual_length) {
++		ch->urb_done = -EOVERFLOW;
++		return true;
++	}
++
++	if (len)
++		ch374_read(ch, CH374_RAM_HOST_RX,
++			   urb->transfer_buffer + urb->actual_length, len);
++	urb->actual_length += len;
++
++	return len < maxp || urb->actual_length == urb->transfer_buffer_length;
++}
++
++static bool ch374_sent(struct ch374_hcd *ch)
++{
++	struct urb *urb = ch->curr_urb;
++
++	urb->actual_length += ch->curr_len;
++	if (urb->actual_length < urb->transfer_buffer_length)
++		return false;
++
++	return !(urb->transfer_flags & URB_ZERO_PACKET) ||
++	       ch->curr_len < usb_maxpacket(urb->dev, urb->pipe);
++}
++
++static void ch374_advance(struct ch374_hcd *ch, unsigned int len)
++{
++	struct urb *urb = ch->curr_urb;
++	struct ch374_ep *cep = urb->ep->hcpriv;
++	struct usb_device *udev = urb->dev;
++	int epnum = usb_pipeendpoint(urb->pipe);
++	bool done;
++
++	switch (cep->stage) {
++	case CH374_STAGE_SETUP:
++		usb_settoggle(udev, epnum, 0, 1);
++		usb_settoggle(udev, epnum, 1, 1);
++		cep->stage = urb->transfer_buffer_length ? CH374_STAGE_DATA :
++							   CH374_STAGE_STATUS;
++		break;
++
++	case CH374_STAGE_DATA:
++		usb_dotoggle(udev, epnum, !ch->curr_in);
++		done = ch->curr_in ? ch374_recv(ch, len) : ch374_sent(ch);
++		if (!done || ch->urb_done)
++			break;
++		if (usb_pipecontrol(urb->pipe))
++			cep->stage = CH374_STAGE_STATUS;
++		else
++			ch->urb_done = 1;
++		break;
++
++	case CH374_STAGE_STATUS:
++		ch->urb_done = 1;
++		break;
++	}
++}
++
++static void ch374_transfer_done(struct ch374_hcd *ch, u8 status, u8 len)
++{
++	struct urb *urb = ch->curr_urb;
++	u8 pid = status & CH374_STATUS_PID;
++	struct ch374_ep *cep;
++	bool again = false;
++
++	if (!urb)
++		return;
++
++	cep = urb->ep->hcpriv;
++
++	if (ch->curr_in && CH374_PID_IS_DATA(pid)) {
++		/*
++		 * A toggle mismatch is a repeat of the last packet, which
++		 * the device sends again when it did not see the ACK.
++		 */
++		if (!(status & CH374_STATUS_TOG_MATCH)) {
++			ch374_error(ch, -EPROTO);
++			goto check;
++		}
++		pid = CH374_PID(USB_PID_ACK);
++	}
++
++	switch (pid) {
++	case CH374_PID(USB_PID_ACK):
++		cep->naks = 0;
++		cep->retries = 0;
++		ch374_advance(ch, len);
++		again = true;
++		break;
++	case CH374_PID(USB_PID_NAK):
++		again = ch374_nak(ch);
++		break;
++	case CH374_PID(USB_PID_STALL):
++		ch->urb_done = -EPIPE;
++		break;
++	default:
++		/* The low two bits are 0 for a timeout or a bad packet. */
++		ch374_error(ch, pid & 0x03 ? -EPROTO : -ETIME);
++		break;
++	}
++
++check:
++	if (ch->urb_done)
++		return;
++
++	if (urb->unlinked) {
++		if (ch->curr_urb)
++			ch->urb_done = 1;
++		else
++			set_bit(CH374_CHECK_UNLINK, &ch->todo);
++	} else if (ch->curr_urb && again) {
++		ch374_start_packet(ch374_to_hcd(ch));
++	}
++}
++
++static bool ch374_handle_irq(struct usb_hcd *hcd)
++{
++	struct ch374_hcd *ch = hcd_to_ch374(hcd);
++	u8 regs[3];	/* REG_INTER_FLAG, REG_USB_STATUS, REG_USB_LENGTH */
++	u8 clear;
++
++	ch374_read(ch, CH374_REG_INTER_FLAG, regs, sizeof(regs));
++
++	clear = regs[0] & (CH374_INT_TRANSFER | CH374_INT_DEV_DETECT);
++	if (!clear)
++		return false;
++
++	if (clear & CH374_INT_TRANSFER)
++		clear |= CH374_INT_PAUSE;
++	ch374_write_reg(ch, CH374_REG_INTER_FLAG, clear);
++
++	if (regs[0] & CH374_INT_DEV_DETECT)
++		set_bit(CH374_CHECK_CONNECT, &ch->todo);
++	if (regs[0] & CH374_INT_TRANSFER)
++		ch374_transfer_done(ch, regs[1], regs[2]);
++
++	return true;
++}
++
++static bool ch374_schedule(struct usb_hcd *hcd)
++{
++	struct ch374_hcd *ch = hcd_to_ch374(hcd);
++	struct ch374_ep *cep;
++	struct urb *urb;
++	unsigned long flags;
++	ktime_t now;
++
++	spin_lock_irqsave(&ch->lock, flags);
++
++	now = ktime_get();
++
++	list_for_each_entry(cep, &ch->ep_list, ep_list) {
++		if (list_empty(&cep->ep->urb_list))
++			continue;
++
++		if (ktime_before(now, cep->poll_from)) {
++			if (ktime_before(cep->next_poll, ch->next_poll))
++				ch->next_poll = cep->next_poll;
++			continue;
++		}
++
++		urb = list_first_entry(&cep->ep->urb_list, struct urb, urb_list);
++		list_move_tail(&cep->ep_list, &ch->ep_list);
++		goto found;
++	}
++
++	spin_unlock_irqrestore(&ch->lock, flags);
++	return false;
++
++found:
++	ch->curr_urb = urb;
++	if (urb->unlinked) {
++		ch->urb_done = 1;
++		spin_unlock_irqrestore(&ch->lock, flags);
++		return true;
++	}
++
++	if (!cep->started) {
++		cep->started = true;
++		cep->retries = 0;
++		cep->stage = usb_pipecontrol(urb->pipe) ? CH374_STAGE_SETUP :
++							  CH374_STAGE_DATA;
++	}
++
++	spin_unlock_irqrestore(&ch->lock, flags);
++
++	ch374_start_packet(hcd);
++	return true;
++}
++
++static bool ch374_urb_done(struct usb_hcd *hcd)
++{
++	struct ch374_hcd *ch = hcd_to_ch374(hcd);
++	struct urb *urb = ch->curr_urb;
++	struct ch374_ep *cep = urb->ep->hcpriv;
++	int status = min(ch->urb_done, 0);
++	unsigned long flags;
++
++	ch->curr_urb = NULL;
++	ch->urb_done = 0;
++
++	spin_lock_irqsave(&ch->lock, flags);
++	cep->started = false;
++	usb_hcd_unlink_urb_from_ep(hcd, urb);
++	spin_unlock_irqrestore(&ch->lock, flags);
++
++	usb_hcd_giveback_urb(hcd, urb, status);
++	return true;
++}
++
++static bool ch374_check_unlink(struct usb_hcd *hcd)
++{
++	struct ch374_hcd *ch = hcd_to_ch374(hcd);
++	struct ch374_ep *cep;
++	struct urb *urb;
++	unsigned long flags;
++	bool worked = false;
++
++again:
++	spin_lock_irqsave(&ch->lock, flags);
++	list_for_each_entry(cep, &ch->ep_list, ep_list) {
++		list_for_each_entry(urb, &cep->ep->urb_list, urb_list) {
++			/* The thread gives back the URB in flight. */
++			if (!urb->unlinked || urb == ch->curr_urb)
++				continue;
++
++			if (list_is_first(&urb->urb_list, &cep->ep->urb_list))
++				cep->started = false;
++			usb_hcd_unlink_urb_from_ep(hcd, urb);
++			spin_unlock_irqrestore(&ch->lock, flags);
++
++			usb_hcd_giveback_urb(hcd, urb, 0);
++			worked = true;
++			goto again;
++		}
++	}
++	spin_unlock_irqrestore(&ch->lock, flags);
++
++	return worked;
++}
++
++static void ch374_check_connect(struct usb_hcd *hcd)
++{
++	struct ch374_hcd *ch = hcd_to_ch374(hcd);
++	u8 hub[2], old[2];	/* REG_HUB_SETUP, REG_HUB_CTRL */
++	unsigned long flags;
++	bool changed = false;
++	unsigned int i;
++
++	ch374_read(ch, CH374_REG_HUB_SETUP, hub, sizeof(hub));
++	memcpy(old, hub, sizeof(hub));
++
++	spin_lock_irqsave(&ch->lock, flags);
++	for (i = 0; i < CH374_NUM_PORTS; i++) {
++		const struct ch374_port *p = &ch374_ports[i];
++		struct usb_port_status *port = &ch->ports[i];
++		u8 *val = &hub[p->reg - CH374_REG_HUB_SETUP];
++		bool attached = *val & (CH374_PORT_ATTACH << p->shift);
++
++		if (attached == !!(port->wPortStatus & USB_PORT_STAT_CONNECTION))
++			continue;
++
++		if (attached) {
++			port->wPortStatus |= USB_PORT_STAT_CONNECTION;
++		} else {
++			port->wPortStatus &= ~(USB_PORT_STAT_CONNECTION |
++					       USB_PORT_STAT_ENABLE |
++					       USB_PORT_STAT_LOW_SPEED);
++			*val &= ~((CH374_PORT_EN | CH374_PORT_RESET |
++				   CH374_PORT_LOW_SPEED) << p->shift);
++		}
++		port->wPortChange |= USB_PORT_STAT_C_CONNECTION;
++		changed = true;
++	}
++	spin_unlock_irqrestore(&ch->lock, flags);
++
++	for (i = 0; i < ARRAY_SIZE(hub); i++)
++		if (hub[i] != old[i])
++			ch374_write_reg(ch, CH374_REG_HUB_SETUP + i, hub[i]);
++
++	if (changed)
++		usb_hcd_poll_rh_status(hcd);
++}
++
++static void ch374_reset_port(struct usb_hcd *hcd, unsigned int index)
++{
++	struct ch374_hcd *ch = hcd_to_ch374(hcd);
++	const struct ch374_port *p = &ch374_ports[index];
++	struct usb_port_status *port = &ch->ports[index];
++	unsigned long flags;
++	bool low_speed = false;
++	bool attached = false;
++	unsigned int i;
++	u8 val;
++
++	ch374_write_reg(ch, CH374_REG_HOST_CTRL, 0);
++	ch374_set_addr(ch, 0);
++
++	val = ch374_read_reg(ch, p->reg);
++	val &= ~(CH374_PORT_LOW_SPEED << p->shift);
++	ch374_write_reg(ch, p->reg, val | CH374_PORT_RESET << p->shift);
++	usleep_range(15000, 20000);
++	val = ch374_read_reg(ch, p->reg);
++	ch374_write_reg(ch, p->reg, val & ~(CH374_PORT_RESET << p->shift));
++	usleep_range(1000, 2000);
++	ch374_write_reg(ch, CH374_REG_INTER_FLAG, CH374_INT_PAUSE |
++			CH374_INT_DEV_DETECT | CH374_INT_SUSPEND);
++
++	/* The device attaches again after the reset. */
++	for (i = 0; i < 100; i++) {
++		val = ch374_read_reg(ch, p->reg);
++		attached = val & (CH374_PORT_ATTACH << p->shift);
++		if (attached)
++			break;
++		usleep_range(1000, 2000);
++	}
++
++	if (attached) {
++		low_speed = !(ch374_read_reg(ch, p->dx_reg) & p->dx_bit);
++		if (low_speed)
++			val |= CH374_PORT_LOW_SPEED << p->shift;
++		ch374_write_reg(ch, p->reg, val | CH374_PORT_EN << p->shift);
++	}
++
++	spin_lock_irqsave(&ch->lock, flags);
++	port->wPortStatus &= ~USB_PORT_STAT_RESET;
++	if (attached)
++		port->wPortStatus |= USB_PORT_STAT_ENABLE;
++	if (low_speed)
++		port->wPortStatus |= USB_PORT_STAT_LOW_SPEED;
++	port->wPortChange |= USB_PORT_STAT_C_RESET;
++	spin_unlock_irqrestore(&ch->lock, flags);
++
++	/* The reset cleared DEV_DETECT, so read the attach bits again. */
++	set_bit(CH374_CHECK_CONNECT, &ch->todo);
++	usb_hcd_poll_rh_status(hcd);
++}
++
++static bool ch374_int_asserted(struct ch374_hcd *ch)
++{
++	int val;
++
++	if (!ch->int_gpio || !ch->curr_urb || ch->urb_done)
++		return false;
++
++	if (read_poll_timeout_atomic(gpiod_get_value, val, val > 0, 2,
++				     CH374_INT_POLL_US, false, ch->int_gpio))
++		return false;
++
++	set_bit(CH374_IRQ_PENDING, &ch->todo);
++	return true;
++}
++
++/*
++ * The interrupt stays disabled while the thread runs, and the thread polls
++ * INT# instead. Return false when the thread must stop.
++ */
++static bool ch374_sleep(struct ch374_hcd *ch)
++{
++	unsigned long work = CH374_WORK;
++
++	/* A port reset waits for the transaction in flight. */
++	if (ch->curr_urb)
++		work &= ~CH374_RESET_PORTS;
++
++	set_current_state(TASK_INTERRUPTIBLE);
++	if (test_and_clear_bit(CH374_IRQ_DISABLED, &ch->todo))
++		enable_irq(ch->spi->irq);
++
++	if (!(READ_ONCE(ch->todo) & work) && !kthread_should_stop()) {
++		if (ch->next_poll == KTIME_MAX)
++			schedule();
++		else
++			schedule_hrtimeout_range(&ch->next_poll,
++						 NSEC_PER_MSEC / 4,
++						 HRTIMER_MODE_ABS);
++	}
++	__set_current_state(TASK_RUNNING);
++
++	if (kthread_should_stop())
++		return false;
++
++	if (!test_and_set_bit(CH374_IRQ_DISABLED, &ch->todo))
++		disable_irq_nosync(ch->spi->irq);
++
++	return true;
++}
++
++static int ch374_thread(void *data)
++{
++	struct usb_hcd *hcd = data;
++	struct ch374_hcd *ch = hcd_to_ch374(hcd);
++	bool worked = true;
++	unsigned int i;
++
++	while (!kthread_should_stop()) {
++		if (!worked && !ch374_int_asserted(ch) && !ch374_sleep(ch))
++			break;
++
++		worked = false;
++		ch->next_poll = KTIME_MAX;
++		clear_bit(CH374_SCHEDULE, &ch->todo);
++
++		if (test_and_clear_bit(CH374_IRQ_PENDING, &ch->todo))
++			worked |= ch374_handle_irq(hcd);
++
++		if (ch->urb_done)
++			worked |= ch374_urb_done(hcd);
++		else if (!ch->curr_urb)
++			worked |= ch374_schedule(hcd);
++
++		if (test_and_clear_bit(CH374_CHECK_CONNECT, &ch->todo)) {
++			ch374_check_connect(hcd);
++			worked = true;
++		}
++
++		if (test_and_clear_bit(CH374_CHECK_UNLINK, &ch->todo))
++			worked |= ch374_check_unlink(hcd);
++
++		for (i = 0; i < CH374_NUM_PORTS && !ch->curr_urb; i++) {
++			if (test_and_clear_bit(CH374_RESET_PORT + i, &ch->todo)) {
++				ch374_reset_port(hcd, i);
++				worked = true;
++			}
++		}
++	}
++
++	return 0;
++}
++
++static void ch374_kick(struct ch374_hcd *ch, unsigned int todo)
++{
++	set_bit(todo, &ch->todo);
++	wake_up_process(ch->thread);
++}
++
++static irqreturn_t ch374_irq(int irq, void *dev_id)
++{
++	struct ch374_hcd *ch = dev_id;
++
++	/* INT# stays low until the thread clears REG_INTER_FLAG. */
++	if (!test_and_set_bit(CH374_IRQ_DISABLED, &ch->todo))
++		disable_irq_nosync(irq);
++	ch374_kick(ch, CH374_IRQ_PENDING);
++
++	return IRQ_HANDLED;
++}
++
++static int ch374_urb_enqueue(struct usb_hcd *hcd, struct urb *urb,
++			     gfp_t mem_flags)
++{
++	struct ch374_hcd *ch = hcd_to_ch374(hcd);
++	struct ch374_ep *cep, *new = NULL;
++	unsigned long flags;
++	int ret;
++
++	if (usb_pipeisoc(urb->pipe))
++		return -EINVAL;
++	if (usb_maxpacket(urb->dev, urb->pipe) > CH374_FIFO_SIZE)
++		return -EMSGSIZE;
++
++	if (!urb->ep->hcpriv) {
++		new = kzalloc_obj(*new, mem_flags);
++		if (!new)
++			return -ENOMEM;
++	}
++
++	spin_lock_irqsave(&ch->lock, flags);
++
++	cep = urb->ep->hcpriv;
++	if (!cep && new) {
++		cep = new;
++		new = NULL;
++		cep->ep = urb->ep;
++		urb->ep->hcpriv = cep;
++		list_add_tail(&cep->ep_list, &ch->ep_list);
++	}
++
++	ret = cep ? usb_hcd_link_urb_to_ep(hcd, urb) : -ENOMEM;
++
++	spin_unlock_irqrestore(&ch->lock, flags);
++
++	kfree(new);
++	if (!ret)
++		ch374_kick(ch, CH374_SCHEDULE);
++
++	return ret;
++}
++
++static int ch374_urb_dequeue(struct usb_hcd *hcd, struct urb *urb, int status)
++{
++	struct ch374_hcd *ch = hcd_to_ch374(hcd);
++	unsigned long flags;
++	int ret;
++
++	spin_lock_irqsave(&ch->lock, flags);
++	ret = usb_hcd_check_unlink_urb(hcd, urb, status);
++	spin_unlock_irqrestore(&ch->lock, flags);
++
++	if (!ret)
++		ch374_kick(ch, CH374_CHECK_UNLINK);
++
++	return ret;
++}
++
++static void ch374_endpoint_disable(struct usb_hcd *hcd,
++				   struct usb_host_endpoint *hep)
++{
++	struct ch374_hcd *ch = hcd_to_ch374(hcd);
++	struct ch374_ep *cep;
++	unsigned long flags;
++
++	spin_lock_irqsave(&ch->lock, flags);
++	cep = hep->hcpriv;
++	if (cep) {
++		list_del(&cep->ep_list);
++		hep->hcpriv = NULL;
++	}
++	spin_unlock_irqrestore(&ch->lock, flags);
++
++	kfree(cep);
++}
++
++/* The chip has no frame counter that software can read. */
++static int ch374_get_frame_number(struct usb_hcd *hcd)
++{
++	return ktime_to_ms(ktime_get()) & 0x7ff;
++}
++
++static int ch374_hub_status_data(struct usb_hcd *hcd, char *buf)
++{
++	struct ch374_hcd *ch = hcd_to_ch374(hcd);
++	unsigned long flags;
++	unsigned int i;
++
++	*buf = 0;
++
++	spin_lock_irqsave(&ch->lock, flags);
++	for (i = 0; i < CH374_NUM_PORTS; i++)
++		if (ch->ports[i].wPortChange)
++			*buf |= BIT(i + 1);
++	spin_unlock_irqrestore(&ch->lock, flags);
++
++	return *buf ? 1 : 0;
++}
++
++static void ch374_hub_descriptor(struct usb_hub_descriptor *desc)
++{
++	memset(desc, 0, sizeof(*desc));
++	desc->bDescLength = USB_DT_HUB_NONVAR_SIZE + 2;
++	desc->bDescriptorType = USB_DT_HUB;
++	desc->bNbrPorts = CH374_NUM_PORTS;
++	desc->wHubCharacteristics = cpu_to_le16(HUB_CHAR_NO_LPSM |
++						HUB_CHAR_NO_OCPM);
++	desc->bPwrOn2PwrGood = 10;
++	desc->u.hs.DeviceRemovable[0] = 0;
++	desc->u.hs.DeviceRemovable[1] = 0xff;
++}
++
++static int ch374_hub_control(struct usb_hcd *hcd, u16 type_req, u16 value,
++			     u16 index, char *buf, u16 length)
++{
++	struct ch374_hcd *ch = hcd_to_ch374(hcd);
++	struct usb_port_status *port = NULL;
++	unsigned long flags;
++	bool reset = false;
++	int ret = 0;
++
++	if (index >= 1 && index <= CH374_NUM_PORTS)
++		port = &ch->ports[index - 1];
++
++	spin_lock_irqsave(&ch->lock, flags);
++
++	switch (type_req) {
++	case ClearHubFeature:
++	case SetHubFeature:
++		if (value != C_HUB_LOCAL_POWER && value != C_HUB_OVER_CURRENT)
++			ret = -EPIPE;
++		break;
++
++	case GetHubDescriptor:
++		ch374_hub_descriptor((struct usb_hub_descriptor *)buf);
++		break;
++
++	case GetHubStatus:
++		*(__le32 *)buf = 0;
++		break;
++
++	case GetPortStatus:
++		if (!port)
++			goto stall;
++		((__le16 *)buf)[0] = cpu_to_le16(port->wPortStatus);
++		((__le16 *)buf)[1] = cpu_to_le16(port->wPortChange);
++		break;
++
++	case ClearPortFeature:
++		if (!port)
++			goto stall;
++		switch (value) {
++		case USB_PORT_FEAT_ENABLE:
++			port->wPortStatus &= ~USB_PORT_STAT_ENABLE;
++			break;
++		case USB_PORT_FEAT_SUSPEND:
++		case USB_PORT_FEAT_POWER:
++			break;
++		case USB_PORT_FEAT_C_CONNECTION:
++		case USB_PORT_FEAT_C_ENABLE:
++		case USB_PORT_FEAT_C_SUSPEND:
++		case USB_PORT_FEAT_C_OVER_CURRENT:
++		case USB_PORT_FEAT_C_RESET:
++			port->wPortChange &=
++				~BIT(value - USB_PORT_FEAT_C_CONNECTION);
++			break;
++		default:
++			goto stall;
++		}
++		break;
++
++	case SetPortFeature:
++		if (!port)
++			goto stall;
++		switch (value) {
++		case USB_PORT_FEAT_POWER:
++			port->wPortStatus |= USB_PORT_STAT_POWER;
++			break;
++		case USB_PORT_FEAT_RESET:
++			port->wPortStatus |= USB_PORT_STAT_RESET;
++			port->wPortStatus &= ~(USB_PORT_STAT_ENABLE |
++					       USB_PORT_STAT_LOW_SPEED);
++			reset = true;
++			break;
++		default:
++			goto stall;
++		}
++		break;
++
++	default:
++stall:
++		ret = -EPIPE;
++		break;
++	}
++
++	spin_unlock_irqrestore(&ch->lock, flags);
++
++	if (reset)
++		ch374_kick(ch, CH374_RESET_PORT + index - 1);
++
++	return ret;
++}
++
++static int ch374_start(struct usb_hcd *hcd)
++{
++	struct ch374_hcd *ch = hcd_to_ch374(hcd);
++	unsigned int i;
++
++	for (i = 0; i < CH374_NUM_PORTS; i++)
++		ch->ports[i].wPortStatus = USB_PORT_STAT_POWER;
++
++	hcd->state = HC_STATE_RUNNING;
++	hcd->uses_new_polling = 1;
++
++	ch374_kick(ch, CH374_CHECK_CONNECT);
++
++	return 0;
++}
++
++static void ch374_stop(struct usb_hcd *hcd)
++{
++}
++
++static const struct hc_driver ch374_hc_driver = {
++	.description = "ch374",
++	.product_desc = "WCH CH374",
++	.hcd_priv_size = sizeof(struct ch374_hcd),
++	.flags = HCD_USB11,
++	.start = ch374_start,
++	.stop = ch374_stop,
++	.get_frame_number = ch374_get_frame_number,
++	.urb_enqueue = ch374_urb_enqueue,
++	.urb_dequeue = ch374_urb_dequeue,
++	.endpoint_disable = ch374_endpoint_disable,
++	.hub_status_data = ch374_hub_status_data,
++	.hub_control = ch374_hub_control,
++};
++
++static int ch374_hw_init(struct ch374_hcd *ch)
++{
++	ch374_write_reg(ch, CH374_REG_SYS_CTRL, CH374_SYS_CTRL_RESET);
++	msleep(50);
++	ch374_write_reg(ch, CH374_REG_SYS_CTRL, 0);
++	msleep(50);
++
++	ch374_write_reg(ch, CH374_REG_USB_ADDR, 0x55);
++	if (ch374_read_reg(ch, CH374_REG_USB_ADDR) != 0x55)
++		return -ENODEV;
++	ch374_write_reg(ch, CH374_REG_USB_ADDR, 0xaa);
++	if (ch374_read_reg(ch, CH374_REG_USB_ADDR) != 0xaa)
++		return -ENODEV;
++
++	ch374_write_reg(ch, CH374_REG_USB_SETUP, 0);
++	ch374_write_reg(ch, CH374_REG_USB_ADDR, 0);
++	ch374_write_reg(ch, CH374_REG_HOST_CTRL, 0);
++	ch374_write_reg(ch, CH374_REG_INTER_FLAG,
++			CH374_INT_PAUSE | CH374_INT_ALL);
++	ch374_write_reg(ch, CH374_REG_INTER_EN,
++			CH374_INT_TRANSFER | CH374_INT_DEV_DETECT);
++	ch374_write_reg(ch, CH374_REG_SYS_CTRL, CH374_SYS_CTRL_OE_POLAR);
++	ch374_write_reg(ch, CH374_REG_USB_SETUP,
++			CH374_USB_SETUP_HOST | CH374_USB_SETUP_AUTO_SOF);
++	ch374_write_reg(ch, CH374_REG_HUB_SETUP, 0);
++	ch374_write_reg(ch, CH374_REG_HUB_CTRL, 0);
++
++	ch->addr = 0;
++	ch->speed = USB_SPEED_FULL;
++
++	return 0;
++}
++
++static int ch374_probe(struct spi_device *spi)
++{
++	struct device *dev = &spi->dev;
++	struct ch374_hcd *ch;
++	struct usb_hcd *hcd;
++	int ret;
++
++	if (usb_disabled())
++		return -ENODEV;
++
++	if (spi->irq <= 0)
++		return dev_err_probe(dev, spi->irq ?: -EINVAL, "no interrupt\n");
++
++	hcd = usb_create_hcd(&ch374_hc_driver, dev, dev_name(dev));
++	if (!hcd)
++		return -ENOMEM;
++
++	ch = hcd_to_ch374(hcd);
++	ch->spi = spi;
++	spin_lock_init(&ch->lock);
++	INIT_LIST_HEAD(&ch->ep_list);
++	ch->next_poll = KTIME_MAX;
++
++	ch->int_gpio = devm_gpiod_get_optional(dev, "int", GPIOD_IN);
++	if (IS_ERR(ch->int_gpio)) {
++		ret = dev_err_probe(dev, PTR_ERR(ch->int_gpio),
++				    "failed to get INT# GPIO\n");
++		goto err_put;
++	}
++
++	ret = ch374_hw_init(ch);
++	if (ret) {
++		dev_err_probe(dev, ret, "chip does not respond\n");
++		goto err_put;
++	}
++
++	ch->thread = kthread_create(ch374_thread, hcd, "ch374");
++	if (IS_ERR(ch->thread)) {
++		ret = PTR_ERR(ch->thread);
++		goto err_put;
++	}
++
++	/* The thread disables the interrupt each time that it wakes up. */
++	irq_set_status_flags(spi->irq, IRQ_DISABLE_UNLAZY);
++	ret = request_irq(spi->irq, ch374_irq, 0, "ch374", ch);
++	if (ret) {
++		dev_err_probe(dev, ret, "failed to request interrupt\n");
++		goto err_thread;
++	}
++
++	wake_up_process(ch->thread);
++
++	ret = usb_add_hcd(hcd, 0, 0);
++	if (ret)
++		goto err_irq;
++
++	spi_set_drvdata(spi, hcd);
++
++	return 0;
++
++err_irq:
++	disable_irq(spi->irq);
++	kthread_stop(ch->thread);
++	free_irq(spi->irq, ch);
++	goto err_put;
++err_thread:
++	kthread_stop(ch->thread);
++err_put:
++	usb_put_hcd(hcd);
++	return ret;
++}
++
++static void ch374_remove(struct spi_device *spi)
++{
++	struct usb_hcd *hcd = spi_get_drvdata(spi);
++	struct ch374_hcd *ch = hcd_to_ch374(hcd);
++
++	usb_remove_hcd(hcd);
++	disable_irq(spi->irq);
++	kthread_stop(ch->thread);
++	free_irq(spi->irq, ch);
++	usb_put_hcd(hcd);
++}
++
++static const struct of_device_id ch374_of_match[] = {
++	{ .compatible = "wch,ch374" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, ch374_of_match);
++
++static const struct spi_device_id ch374_spi_ids[] = {
++	{ "ch374" },
++	{ }
++};
++MODULE_DEVICE_TABLE(spi, ch374_spi_ids);
++
++static struct spi_driver ch374_driver = {
++	.probe = ch374_probe,
++	.remove = ch374_remove,
++	.id_table = ch374_spi_ids,
++	.driver = {
++		.name = "ch374-hcd",
++		.of_match_table = ch374_of_match,
++	},
++};
++module_spi_driver(ch374_driver);
++
++MODULE_DESCRIPTION("WCH CH374 USB host controller driver");
++MODULE_LICENSE("GPL");

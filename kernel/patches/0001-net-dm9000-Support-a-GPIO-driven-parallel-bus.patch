@@ -4,69 +4,14 @@ Date: Tue, 4 Aug 2026 13:08:08 +0800
 Subject: [PATCH] net: dm9000: Support a GPIO-driven parallel bus
 
 ---
- arch/arm/boot/dts/anyka/ak7802-netbook.dts |  29 +++
  drivers/net/ethernet/davicom/Kconfig       |  13 ++
  drivers/net/ethernet/davicom/Makefile      |   1 +
  drivers/net/ethernet/davicom/dm9000-gpio.c | 240 +++++++++++++++++++++
- drivers/net/ethernet/davicom/dm9000.c      | 233 +++++++++++++++-----
+ drivers/net/ethernet/davicom/dm9000.c      | 235 ++++++++++++++------
  drivers/net/ethernet/davicom/dm9000.h      |  33 +++
- 6 files changed, 490 insertions(+), 59 deletions(-)
+ 5 files changed, 462 insertions(+), 60 deletions(-)
  create mode 100644 drivers/net/ethernet/davicom/dm9000-gpio.c
 
-diff --git a/arch/arm/boot/dts/anyka/ak7802-netbook.dts b/arch/arm/boot/dts/anyka/ak7802-netbook.dts
-index dd2fcf491..5f39bb281 100644
---- a/arch/arm/boot/dts/anyka/ak7802-netbook.dts
-+++ b/arch/arm/boot/dts/anyka/ak7802-netbook.dts
-@@ -2,6 +2,7 @@
- /dts-v1/;
- 
- #include <dt-bindings/gpio/gpio.h>
-+#include <dt-bindings/interrupt-controller/irq.h>
- #include "ak7802.dtsi"
- 
- / {
-@@ -10,6 +11,7 @@ / {
- 
- 	aliases {
- 		display0 = &lcd0;
-+		ethernet0 = &enet;
- 	};
- 
- 	chosen {
-@@ -25,6 +27,33 @@ memory@30000000 {
- 		reg = <0x30000000 0x04000000>;
- 	};
- 
-+	enet: ethernet {
-+		compatible = "davicom,dm9000";
-+		interrupt-parent = <&gpio>;
-+		/*
-+		 * INT idles low: the chip powers up active high and nothing
-+		 * reprograms INTCR. The RLAN_INT# net name is misleading.
-+		 */
-+		interrupts = <56 IRQ_TYPE_LEVEL_HIGH>;
-+
-+		data-gpios = <&gpio 48 GPIO_ACTIVE_HIGH>,
-+			     <&gpio 49 GPIO_ACTIVE_HIGH>,
-+			     <&gpio 50 GPIO_ACTIVE_HIGH>,
-+			     <&gpio 51 GPIO_ACTIVE_HIGH>,
-+			     <&gpio 52 GPIO_ACTIVE_HIGH>,
-+			     <&gpio 53 GPIO_ACTIVE_HIGH>,
-+			     <&gpio 54 GPIO_ACTIVE_HIGH>,
-+			     <&gpio 55 GPIO_ACTIVE_HIGH>;
-+		cmd-gpios = <&gpio 47 GPIO_ACTIVE_HIGH>;
-+		cs-gpios = <&gpio 102 GPIO_ACTIVE_LOW>;
-+		ior-gpios = <&gpio 57 GPIO_ACTIVE_LOW>;
-+		iow-gpios = <&gpio 58 GPIO_ACTIVE_LOW>;
-+		/* LAN_RST# shares the JTAG TCK pin. */
-+		reset-gpios = <&gpio 2 GPIO_ACTIVE_LOW>;
-+
-+		davicom,no-eeprom;
-+	};
-+
- 	reserved-memory {
- 		#address-cells = <1>;
- 		#size-cells = <1>;
 diff --git a/drivers/net/ethernet/davicom/Kconfig b/drivers/net/ethernet/davicom/Kconfig
 index 02e0caff9..c92f5d852 100644
 --- a/drivers/net/ethernet/davicom/Kconfig
@@ -103,7 +48,7 @@ index 225f85bc1..5522ef478 100644
  obj-$(CONFIG_DM9051) += dm9051.o
 diff --git a/drivers/net/ethernet/davicom/dm9000-gpio.c b/drivers/net/ethernet/davicom/dm9000-gpio.c
 new file mode 100644
-index 000000000..682b65899
+index 000000000..42eecf448
 --- /dev/null
 +++ b/drivers/net/ethernet/davicom/dm9000-gpio.c
 @@ -0,0 +1,240 @@
@@ -196,7 +141,7 @@ index 000000000..682b65899
 +	gpiod_set_value(g->cs, 0);
 +}
 +
-+/* The chip latches on the rising edge, so driving after the strobe is fine. */
++/* The chip latches on the rising edge of IOW# (deassertion). */
 +static void dm9000_gpio_write_cycle(struct dm9000_gpio *g, u8 value)
 +{
 +	gpiod_set_value(g->iow, 1);
@@ -325,11 +270,11 @@ index 000000000..682b65899
 +				     "need %d data gpios, got %u\n",
 +				     DM9000_GPIO_DATA_WIDTH, g->data->ndescs);
 +
-+	/* The strobes are active low; declare them that way in the DT. */
 +	g->cmd = devm_gpiod_get(dev, "cmd", GPIOD_OUT_LOW);
 +	if (IS_ERR(g->cmd))
 +		return dev_err_probe(dev, PTR_ERR(g->cmd), "no cmd gpio\n");
 +
++	/* CS#, IOR# and IOW# are active low; declare them that way in the DT. */
 +	g->cs = devm_gpiod_get(dev, "cs", GPIOD_OUT_LOW);
 +	if (IS_ERR(g->cs))
 +		return dev_err_probe(dev, PTR_ERR(g->cs), "no cs gpio\n");
@@ -348,7 +293,7 @@ index 000000000..682b65899
 +	return 0;
 +}
 diff --git a/drivers/net/ethernet/davicom/dm9000.c b/drivers/net/ethernet/davicom/dm9000.c
-index b87eaf0c2..eacf6e994 100644
+index b87eaf0c2..2d159fc33 100644
 --- a/drivers/net/ethernet/davicom/dm9000.c
 +++ b/drivers/net/ethernet/davicom/dm9000.c
 @@ -87,8 +87,8 @@ enum dm9000_type {
@@ -802,7 +747,7 @@ index b87eaf0c2..eacf6e994 100644
  
  	/* ensure at least we have a default set of IO routines */
  	dm9000_set_io(db, iosize);
-@@ -1592,17 +1700,19 @@ dm9000_probe(struct platform_device *pdev)
+@@ -1592,16 +1700,18 @@ dm9000_probe(struct platform_device *pdev)
  		 * over-rides */
  
  		if (pdata->inblk != NULL)
@@ -816,15 +761,15 @@ index b87eaf0c2..eacf6e994 100644
  		if (pdata->dumpblk != NULL)
 -			db->dumpblk = pdata->dumpblk;
 +			mm->dumpblk = pdata->dumpblk;
- 
- 		db->flags = pdata->flags;
- 	}
++	}
  
 +bus_ready:
-+
++	if (pdata != NULL)
+ 		db->flags = pdata->flags;
+-	}
+ 
  #ifdef CONFIG_DM9000_FORCE_SIMPLE_PHY_POLL
  	db->flags |= DM9000_PLATF_SIMPLE_PHY;
- #endif
 @@ -1700,10 +1810,15 @@ dm9000_probe(struct platform_device *pdev)
  		if (inv_mac_addr)
  			dev_warn(db->dev, "%s: Invalid ethernet MAC address. Please set using ip\n",

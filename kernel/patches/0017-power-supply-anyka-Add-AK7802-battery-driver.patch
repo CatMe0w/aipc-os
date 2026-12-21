@@ -4,44 +4,12 @@ Date: Mon, 28 Sep 2026 14:04:47 -0600
 Subject: [PATCH] power: supply: anyka: Add AK7802 battery driver
 
 ---
- arch/arm/boot/dts/anyka/ak7802-netbook.dts |   6 +
- arch/arm/configs/aipc_defconfig            |   2 +
- drivers/power/supply/Kconfig               |  10 +
- drivers/power/supply/Makefile              |   1 +
- drivers/power/supply/anyka-battery.c       | 359 +++++++++++++++++++++
- 5 files changed, 378 insertions(+)
+ drivers/power/supply/Kconfig         |  10 +
+ drivers/power/supply/Makefile        |   1 +
+ drivers/power/supply/anyka-battery.c | 361 +++++++++++++++++++++++++++
+ 3 files changed, 372 insertions(+)
  create mode 100644 drivers/power/supply/anyka-battery.c
 
-diff --git a/arch/arm/boot/dts/anyka/ak7802-netbook.dts b/arch/arm/boot/dts/anyka/ak7802-netbook.dts
-index 5373995c5..50d4d730c 100644
---- a/arch/arm/boot/dts/anyka/ak7802-netbook.dts
-+++ b/arch/arm/boot/dts/anyka/ak7802-netbook.dts
-@@ -45,6 +45,12 @@ wifi_pwrseq: wifi-pwrseq {
- 		post-power-on-delay-ms = <10>;
- 	};
- 
-+	battery {
-+		compatible = "anyka,ak7802-battery";
-+		syscon = <&sysctrl>;
-+		ac-gpios = <&gpio 103 GPIO_ACTIVE_HIGH>;
-+	};
-+
- 	poweroff {
- 		compatible = "gpio-poweroff";
- 		gpios = <&gpio 105 GPIO_ACTIVE_LOW>;
-diff --git a/arch/arm/configs/aipc_defconfig b/arch/arm/configs/aipc_defconfig
-index 22e0625ae..d8dea9702 100644
---- a/arch/arm/configs/aipc_defconfig
-+++ b/arch/arm/configs/aipc_defconfig
-@@ -46,6 +46,8 @@ CONFIG_SERIO_ANYKA_PS2=y
- # CONFIG_PTP_1588_CLOCK is not set
- CONFIG_POWER_RESET=y
- CONFIG_POWER_RESET_GPIO=y
-+CONFIG_POWER_SUPPLY=y
-+CONFIG_BATTERY_ANYKA=y
- # CONFIG_HWMON is not set
- CONFIG_REGULATOR=y
- CONFIG_REGULATOR_FIXED_VOLTAGE=y
 diff --git a/drivers/power/supply/Kconfig b/drivers/power/supply/Kconfig
 index b89ef40df..51b107d20 100644
 --- a/drivers/power/supply/Kconfig
@@ -77,10 +45,10 @@ index f3c0d1006..81fbec474 100644
  obj-$(CONFIG_BATTERY_CHAGALL)	+= chagall-battery.o
 diff --git a/drivers/power/supply/anyka-battery.c b/drivers/power/supply/anyka-battery.c
 new file mode 100644
-index 000000000..da8b74d65
+index 000000000..c2b8da13b
 --- /dev/null
 +++ b/drivers/power/supply/anyka-battery.c
-@@ -0,0 +1,359 @@
+@@ -0,0 +1,361 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Anyka AK7802 battery and AC adapter driver.
@@ -184,6 +152,7 @@ index 000000000..da8b74d65
 +	regmap_update_bits(bat->sysctrl, ANYKA_SYSCTRL_ADC1_TIMING,
 +			   ANYKA_ADC1_BIT_CYCLES,
 +			   FIELD_PREP(ANYKA_ADC1_BIT_CYCLES, 800));
++	/* Shared with anyka-dac; leave powered on after unbind. */
 +	regmap_update_bits(bat->sysctrl, ANYKA_SYSCTRL_ANALOG1,
 +			   ANYKA_ANALOG1_PD_REFERENCE, 0);
 +	regmap_update_bits(bat->sysctrl, ANYKA_SYSCTRL_ANALOG2,
@@ -231,7 +200,7 @@ index 000000000..da8b74d65
 +	struct anyka_battery *bat = container_of(work, struct anyka_battery,
 +						 work.work);
 +	struct anyka_battery_state new = { .valid = true };
-+	bool changed;
++	bool ac_changed, battery_changed;
 +	int raw, ac;
 +
 +	raw = anyka_battery_read_ad5(bat);
@@ -246,17 +215,18 @@ index 000000000..da8b74d65
 +	new.capacity = anyka_battery_capacity(new.level);
 +
 +	mutex_lock(&bat->lock);
-+	changed = !bat->state.valid ||
-+		  bat->state.ac_online != new.ac_online ||
-+		  bat->state.level != new.level ||
-+		  bat->state.capacity != new.capacity;
++	ac_changed = !bat->state.valid ||
++		     bat->state.ac_online != new.ac_online;
++	battery_changed = ac_changed ||
++			  bat->state.level != new.level ||
++			  bat->state.capacity != new.capacity;
 +	bat->state = new;
 +	mutex_unlock(&bat->lock);
 +
-+	if (changed) {
++	if (ac_changed)
 +		power_supply_changed(bat->ac);
++	if (battery_changed)
 +		power_supply_changed(bat->battery);
-+	}
 +out:
 +	schedule_delayed_work(&bat->work,
 +			      msecs_to_jiffies(ANYKA_BATTERY_POLL_MS));

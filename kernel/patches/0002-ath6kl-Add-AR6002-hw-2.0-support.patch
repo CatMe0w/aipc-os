@@ -4,7 +4,6 @@ Date: Thu, 10 Sep 2026 16:55:07 -0600
 Subject: [PATCH] ath6kl: Add AR6002 hw 2.0 support
 
 ---
- arch/arm/configs/aipc_defconfig            |   2 +
  drivers/net/wireless/ath/ath6kl/Kconfig    |   9 +-
  drivers/net/wireless/ath/ath6kl/Makefile   |   1 +
  drivers/net/wireless/ath/ath6kl/ar6002.c   | 351 +++++++++++++++++++++
@@ -21,22 +20,9 @@ Subject: [PATCH] ath6kl: Add AR6002 hw 2.0 support
  drivers/net/wireless/ath/ath6kl/txrx.c     |  22 +-
  drivers/net/wireless/ath/ath6kl/wmi.c      |  78 ++++-
  include/linux/mmc/sdio_ids.h               |   1 +
- 17 files changed, 587 insertions(+), 37 deletions(-)
+ 16 files changed, 585 insertions(+), 37 deletions(-)
  create mode 100644 drivers/net/wireless/ath/ath6kl/ar6002.c
 
-diff --git a/arch/arm/configs/aipc_defconfig b/arch/arm/configs/aipc_defconfig
-index abd210972..f1dca2508 100644
---- a/arch/arm/configs/aipc_defconfig
-+++ b/arch/arm/configs/aipc_defconfig
-@@ -27,6 +27,8 @@ CONFIG_IP_MULTICAST=y
- CONFIG_CFG80211=y
- CONFIG_DEVTMPFS=y
- CONFIG_DEVTMPFS_MOUNT=y
-+CONFIG_EXTRA_FIRMWARE="ath6k/AR6002/athwlan.bin.z77 ath6k/AR6002/data.patch.hw2_0.bin ath6k/AR6002/eeprom.bin ath6k/AR6002/eeprom.data"
-+CONFIG_EXTRA_FIRMWARE_DIR="../firmware"
- CONFIG_BLK_DEV_LOOP=y
- CONFIG_SCSI=y
- CONFIG_BLK_DEV_SD=y
 diff --git a/drivers/net/wireless/ath/ath6kl/Kconfig b/drivers/net/wireless/ath/ath6kl/Kconfig
 index cd96cf8d9..381ced614 100644
 --- a/drivers/net/wireless/ath/ath6kl/Kconfig
@@ -73,7 +59,7 @@ index dc2b3b467..ca15dd4e0 100644
  ath6kl_core-y += wmi.o
 diff --git a/drivers/net/wireless/ath/ath6kl/ar6002.c b/drivers/net/wireless/ath/ath6kl/ar6002.c
 new file mode 100644
-index 000000000..007a2f72e
+index 000000000..fc83b9f3d
 --- /dev/null
 +++ b/drivers/net/wireless/ath/ath6kl/ar6002.c
 @@ -0,0 +1,351 @@
@@ -94,8 +80,6 @@ index 000000000..007a2f72e
 +#include "target.h"
 +
 +#define AR6002_CONNECT_CMD_LEN		52
-+#define AR6002_ADD_CIPHER_KEY_CMD_LEN	51
-+#define AR6002_CREATE_PSTREAM_CMD_LEN	64
 +#define AR6002_POWER_PARAMS_CMD_LEN	6
 +#define AR6002_LPREAMBLE_CMD_LEN	1
 +
@@ -136,8 +120,12 @@ index 000000000..007a2f72e
 +
 +	ret = ath6kl_ar6002_get_blob(ar, AR6002_FW_DIR "/" AR6002_PATCH_FILE,
 +				     false, &ar->fw_patch, &ar->fw_patch_len);
-+	if (ret)
++	if (ret) {
++		vfree(ar->fw);
++		ar->fw = NULL;
++		ar->fw_len = 0;
 +		return ret;
++	}
 +
 +	ar->fw_api = 1;
 +
@@ -148,7 +136,7 @@ index 000000000..007a2f72e
 +{
 +	u8 *data = NULL, *code = NULL;
 +	size_t data_len, code_len;
-+	u32 result;
++	u32 result = 0;
 +	int ret;
 +
 +	ret = ath6kl_ar6002_get_blob(ar, AR6002_FW_DIR "/" AR6002_EEPROM_DATA_FILE,
@@ -305,12 +293,10 @@ index 000000000..007a2f72e
 +		if (pairwise < 0)
 +			return pairwise;
 +		key->key_type = pairwise;
-+		skb_trim(skb, AR6002_ADD_CIPHER_KEY_CMD_LEN);
 +		break;
 +	case WMI_CREATE_PSTREAM_CMDID:
 +		if (skb->len != sizeof(struct wmi_create_pstream_cmd))
 +			return -EINVAL;
-+		skb_trim(skb, AR6002_CREATE_PSTREAM_CMD_LEN);
 +		break;
 +	case WMI_SET_POWER_PARAMS_CMDID:
 +		if (skb->len != sizeof(struct wmi_power_params_cmd))
@@ -441,7 +427,7 @@ index 397a52f26..b4d1079ea 100644
  #define TARGET_TYPE_AR6004      5
  #define BMI_ROMPATCH_INSTALL               9
 diff --git a/drivers/net/wireless/ath/ath6kl/cfg80211.c b/drivers/net/wireless/ath/ath6kl/cfg80211.c
-index 8bbe554a9..0fd22dd50 100644
+index 626b3908d..915551294 100644
 --- a/drivers/net/wireless/ath/ath6kl/cfg80211.c
 +++ b/drivers/net/wireless/ath/ath6kl/cfg80211.c
 @@ -927,11 +927,13 @@ static int ath6kl_set_probed_ssids(struct ath6kl *ar,
@@ -478,7 +464,7 @@ index 8bbe554a9..0fd22dd50 100644
  		ath6kl_wmi_probedssid_cmd(ar->wmi, vif->fw_vif_idx, i,
  					  DISABLE_SSID_FLAG, 0, NULL);
  	}
-@@ -3997,6 +3999,27 @@ int ath6kl_cfg80211_init(struct ath6kl *ar)
+@@ -3995,6 +3997,27 @@ int ath6kl_cfg80211_init(struct ath6kl *ar)
  		NL80211_PROBE_RESP_OFFLOAD_SUPPORT_WPS2 |
  		NL80211_PROBE_RESP_OFFLOAD_SUPPORT_P2P;
  

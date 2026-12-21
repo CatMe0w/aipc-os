@@ -1,0 +1,621 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: CatMe0w <CatMe0w@live.cn>
+Date: Tue, 17 Nov 2026 06:59:00 -0600
+Subject: [PATCH] usb: musb: Add Anyka AK7802 glue layer
+
+---
+ drivers/usb/musb/Kconfig  |  14 +
+ drivers/usb/musb/Makefile |   1 +
+ drivers/usb/musb/anyka.c  | 566 ++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 581 insertions(+)
+ create mode 100644 drivers/usb/musb/anyka.c
+
+diff --git a/drivers/usb/musb/Kconfig b/drivers/usb/musb/Kconfig
+index 1b0d27d8e..337375e87 100644
+--- a/drivers/usb/musb/Kconfig
++++ b/drivers/usb/musb/Kconfig
+@@ -112,6 +112,20 @@ config USB_MUSB_MEDIATEK
+ 	select GENERIC_PHY
+ 	select USB_ROLE_SWITCH
+ 
++config USB_MUSB_ANYKA
++	tristate "Anyka AK7802"
++	depends on ARCH_ANYKA || COMPILE_TEST
++	depends on OF
++	depends on USB_MUSB_HOST
++	depends on MUSB_PIO_ONLY
++	select MFD_SYSCON
++	help
++	  Say Y here to enable the USB host controllers of the Anyka AK7802,
++	  the high speed one and the full speed one.
++
++	  This support is also available as a module. If so, the module
++	  will be called anyka.
++
+ config USB_MUSB_POLARFIRE_SOC
+ 	tristate "Microchip PolarFire SoC platforms"
+ 	depends on ARCH_MICROCHIP_POLARFIRE || COMPILE_TEST
+diff --git a/drivers/usb/musb/Makefile b/drivers/usb/musb/Makefile
+index 5dccf0e45..e4301ccd5 100644
+--- a/drivers/usb/musb/Makefile
++++ b/drivers/usb/musb/Makefile
+@@ -23,6 +23,7 @@ obj-$(CONFIG_USB_MUSB_UX500)			+= ux500.o
+ obj-$(CONFIG_USB_MUSB_JZ4740)			+= jz4740.o
+ obj-$(CONFIG_USB_MUSB_SUNXI)			+= sunxi.o
+ obj-$(CONFIG_USB_MUSB_MEDIATEK)      		+= mediatek.o
++obj-$(CONFIG_USB_MUSB_ANYKA)			+= anyka.o
+ obj-$(CONFIG_USB_MUSB_POLARFIRE_SOC)		+= mpfs.o
+ 
+ # the kconfig must guarantee that only one of the
+diff --git a/drivers/usb/musb/anyka.c b/drivers/usb/musb/anyka.c
+new file mode 100644
+index 000000000..d3b4a43c7
+--- /dev/null
++++ b/drivers/usb/musb/anyka.c
+@@ -0,0 +1,566 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Anyka AK7802 MUSB glue layer, host role only
++ *
++ * Copyright (C) 2026 CatMe0w
++ */
++
++#include <linux/bits.h>
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/io.h>
++#include <linux/mfd/syscon.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/pm_runtime.h>
++#include <linux/regmap.h>
++#include <linux/reset.h>
++#include <linux/unaligned.h>
++#include <linux/usb/musb.h>
++#include <linux/workqueue.h>
++
++#include "musb_core.h"
++
++#define ANYKA_SYS_MULFUN_CON1		0x58
++#define ANYKA_MULFUN_USB		GENMASK(2, 0)
++#define ANYKA_MULFUN_USB_OTG		6
++#define ANYKA_MULFUN_FS_STOP		(BIT(7) | BIT(6) | BIT(3))
++
++#define ANYKA_L2_ASSIGN1		0x90
++#define ANYKA_L2_ASSIGN1_USB		GENMASK(8, 0)
++/* EP2 uses L2 buffer 0, EP3 buffer 1 and EP4 buffer 2. */
++#define ANYKA_L2_ASSIGN1_USB_BUFS	0x088
++
++#define ANYKA_MUSB_EP0_TX_COUNT		0x330
++#define ANYKA_MUSB_EP2_TX_COUNT		0x334
++#define ANYKA_MUSB_WRITE_FORBID		0x338
++#define ANYKA_MUSB_PRE_READ		0x33c
++#define ANYKA_MUSB_MODE_STATUS		0x344
++
++#define ANYKA_MUSB_EPREG(reg)		(0x10 + (reg))
++#define ANYKA_MUSB_SIZE			0x400
++
++#define ANYKA_MUSB_NUM_EPS		5
++
++struct anyka_musb_ep {
++	u8 fifosize;	/* FIFOSIZE value that the core reads */
++	u16 maxp;	/* buffer size, which TXMAXP and RXMAXP must hold */
++};
++
++/*
++ * The hardware reports four shared 512-byte FIFOs, but each endpoint
++ * transmits or receives only as listed here.
++ */
++static const struct anyka_musb_ep anyka_musb_eps[ANYKA_MUSB_NUM_EPS] = {
++	[1] = { .fifosize = 0x60, .maxp = 64 },
++	[2] = { .fifosize = 0x09, .maxp = 512 },
++	[3] = { .fifosize = 0x90, .maxp = 512 },
++	[4] = { .fifosize = 0xf9, .maxp = 512 },
++};
++
++struct anyka_musb {
++	struct platform_device *musb_pdev;
++	void __iomem *mregs;
++	void __iomem *window[ANYKA_MUSB_NUM_EPS];
++	struct regmap *sysctrl;
++	struct regmap *l2;
++	struct reset_control *rst;
++	struct work_struct phy_work;
++	u8 index;
++};
++
++/*
++ * The register hooks get no context pointer, and the core uses one set of
++ * hooks for all controllers. They change only accesses to the high speed
++ * controller.
++ */
++static struct anyka_musb *anyka_musb;
++
++static u32 anyka_musb_reg(void __iomem *addr, u32 offset)
++{
++	void __iomem *mregs = anyka_musb ? anyka_musb->mregs : NULL;
++
++	if (!mregs || addr < mregs || addr >= mregs + ANYKA_MUSB_SIZE)
++		return U32_MAX;
++
++	return addr + offset - mregs;
++}
++
++static bool anyka_musb_is_hs(struct musb *musb)
++{
++	return anyka_musb && musb->mregs == anyka_musb->mregs;
++}
++
++static u8 anyka_musb_readb(void __iomem *addr, u32 offset)
++{
++	struct anyka_musb *glue = anyka_musb;
++
++	if (anyka_musb_reg(addr, offset) == ANYKA_MUSB_EPREG(MUSB_FIFOSIZE) &&
++	    glue->index && glue->index < ANYKA_MUSB_NUM_EPS)
++		return anyka_musb_eps[glue->index].fifosize;
++
++	return __raw_readb(addr + offset);
++}
++
++static void anyka_musb_writeb(void __iomem *addr, u32 offset, u8 data)
++{
++	if (anyka_musb_reg(addr, offset) == MUSB_INDEX)
++		anyka_musb->index = data;
++
++	__raw_writeb(data, addr + offset);
++}
++
++static void anyka_musb_writew(void __iomem *addr, u32 offset, u16 data)
++{
++	u32 reg = anyka_musb_reg(addr, offset);
++	u8 ep = reg == U32_MAX ? 0 : anyka_musb->index;
++
++	if (ep && ep < ANYKA_MUSB_NUM_EPS) {
++		switch (reg) {
++		case ANYKA_MUSB_EPREG(MUSB_TXMAXP):
++		case ANYKA_MUSB_EPREG(MUSB_RXMAXP):
++			/* Both must equal the buffer size. */
++			data = anyka_musb_eps[ep].maxp;
++			break;
++		case ANYKA_MUSB_EPREG(MUSB_RXCSR):
++			/* Only anyka_musb_set_toggle() clears a toggle. */
++			data &= ~MUSB_RXCSR_CLRDATATOG;
++			break;
++		case ANYKA_MUSB_EPREG(MUSB_TXCSR):
++			/* MODE must stay set while the FIFO transmits. */
++			if (data & MUSB_TXCSR_TXPKTRDY)
++				data |= MUSB_TXCSR_MODE;
++			break;
++		}
++	}
++
++	__raw_writew(data, addr + offset);
++}
++
++static void anyka_musb_write_port(void __iomem *port, const u8 *buf, u16 len)
++{
++	for (; len >= 4; len -= 4, buf += 4)
++		__raw_writel(get_unaligned((const u32 *)buf), port);
++	while (len--)
++		__raw_writeb(*buf++, port);
++}
++
++static void anyka_musb_write_fifo(struct musb_hw_ep *hw_ep, u16 len,
++				  const u8 *buf)
++{
++	struct anyka_musb *glue = anyka_musb;
++	void __iomem *window = glue->window[hw_ep->epnum];
++	u16 i;
++
++	if (!len)
++		return;
++
++	switch (hw_ep->epnum) {
++	case 0:
++		anyka_musb_write_port(hw_ep->fifo, buf, len);
++		writel(len, glue->mregs + ANYKA_MUSB_EP0_TX_COUNT);
++		writel(BIT(0), glue->mregs + ANYKA_MUSB_PRE_READ);
++		break;
++	case 2:
++		for (i = 0; i < len; i += 4) {
++			u32 word = 0;
++
++			memcpy(&word, buf + i, min(4, len - i));
++			__raw_writel(word, window + i);
++		}
++		/* With WRITE_FORBID set, FIFO port writes only advance the count. */
++		writel(BIT(1), glue->mregs + ANYKA_MUSB_WRITE_FORBID);
++		for (i = 0; i + 4 <= len; i += 4)
++			__raw_writel(0, hw_ep->fifo);
++		for (; i < len; i++)
++			__raw_writeb(0, hw_ep->fifo);
++		writel(len, glue->mregs + ANYKA_MUSB_EP2_TX_COUNT);
++		writel(BIT(1), glue->mregs + ANYKA_MUSB_PRE_READ);
++		writel(0, glue->mregs + ANYKA_MUSB_WRITE_FORBID);
++		break;
++	case 4:
++		anyka_musb_write_port(hw_ep->fifo, buf, len);
++		writel(BIT(2), glue->mregs + ANYKA_MUSB_PRE_READ);
++		break;
++	default:
++		WARN_ONCE(1, "hw ep%d cannot transmit\n", hw_ep->epnum);
++	}
++}
++
++/* A FIFO port read returns words of the last transmit first. */
++static void anyka_musb_read_fifo(struct musb_hw_ep *hw_ep, u16 len, u8 *buf)
++{
++	void __iomem *window = anyka_musb->window[hw_ep->epnum];
++
++	for (; len >= 4; len -= 4, buf += 4, window += 4)
++		put_unaligned(__raw_readl(window), (u32 *)buf);
++	while (len--)
++		*buf++ = __raw_readb(window++);
++}
++
++/*
++ * The hardware data toggle can only be cleared. Returning 1 keeps
++ * musb_save_toggle() from storing 0 and clearing it on the next URB.
++ */
++static u16 anyka_musb_get_toggle(struct musb_qh *qh, int is_out)
++{
++	return 1;
++}
++
++static u16 anyka_musb_set_toggle(struct musb_qh *qh, int is_out,
++				 struct urb *urb)
++{
++	if (usb_gettoggle(urb->dev, qh->epnum, is_out))
++		return 0;
++	if (is_out)
++		return MUSB_TXCSR_CLRDATATOG;
++
++	__raw_writew(MUSB_RXCSR_CLRDATATOG, qh->hw_ep->regs + MUSB_RXCSR);
++	return 0;
++}
++
++/* An RX FIFO can report a packet that it does not hold. */
++static void anyka_musb_flush_rx(struct musb *musb)
++{
++	int ep;
++
++	for (ep = 1; ep < ANYKA_MUSB_NUM_EPS; ep++) {
++		musb_ep_select(musb->mregs, ep);
++		musb_writew(musb->endpoints[ep].regs, MUSB_RXCSR,
++			    MUSB_RXCSR_FLUSHFIFO);
++	}
++	musb_ep_select(musb->mregs, 0);
++}
++
++static int anyka_musb_reset(struct anyka_musb *glue)
++{
++	int ret;
++
++	ret = reset_control_assert(glue->rst);
++	if (ret)
++		return ret;
++	usleep_range(2000, 3000);
++	ret = reset_control_deassert(glue->rst);
++	usleep_range(2000, 3000);
++
++	return ret;
++}
++
++static void anyka_musb_phy_restart(struct anyka_musb *glue)
++{
++	regmap_update_bits(glue->sysctrl, ANYKA_SYS_MULFUN_CON1,
++			   ANYKA_MULFUN_USB, 0);
++	usleep_range(1000, 2000);
++	regmap_update_bits(glue->sysctrl, ANYKA_SYS_MULFUN_CON1,
++			   ANYKA_MULFUN_USB, ANYKA_MULFUN_USB_OTG);
++}
++
++static void anyka_musb_phy_work(struct work_struct *work)
++{
++	anyka_musb_phy_restart(container_of(work, struct anyka_musb,
++					    phy_work));
++}
++
++static irqreturn_t anyka_musb_interrupt(int irq, void *__hci)
++{
++	struct musb *musb = __hci;
++	irqreturn_t ret = IRQ_NONE;
++	unsigned long flags;
++
++	spin_lock_irqsave(&musb->lock, flags);
++
++	musb->int_usb = musb_readb(musb->mregs, MUSB_INTRUSB);
++	musb->int_tx = musb_readw(musb->mregs, MUSB_INTRTX);
++	musb->int_rx = musb_readw(musb->mregs, MUSB_INTRRX);
++
++	if (anyka_musb_is_hs(musb)) {
++		if (musb->int_usb & MUSB_INTR_CONNECT)
++			anyka_musb_flush_rx(musb);
++		if (musb->int_usb & MUSB_INTR_DISCONNECT)
++			schedule_work(&anyka_musb->phy_work);
++	}
++
++	if (musb->int_usb || musb->int_tx || musb->int_rx) {
++		ret = IRQ_HANDLED;
++		musb_interrupt(musb);
++	}
++
++	spin_unlock_irqrestore(&musb->lock, flags);
++
++	return ret;
++}
++
++static void anyka_musb_enable(struct musb *musb)
++{
++	int i;
++
++	/* The core reads a zero FIFOSIZE half as a 1-byte FIFO. */
++	for (i = 1; i < ANYKA_MUSB_NUM_EPS; i++) {
++		if (!(anyka_musb_eps[i].fifosize & 0x0f))
++			musb->endpoints[i].max_packet_sz_tx = 0;
++		if (!(anyka_musb_eps[i].fifosize & 0xf0))
++			musb->endpoints[i].max_packet_sz_rx = 0;
++	}
++}
++
++static int anyka_musb_init(struct musb *musb)
++{
++	struct anyka_musb *glue = dev_get_drvdata(musb->controller->parent);
++	int ret;
++
++	glue->mregs = musb->mregs;
++	INIT_WORK(&glue->phy_work, anyka_musb_phy_work);
++
++	ret = anyka_musb_reset(glue);
++	if (ret)
++		return ret;
++
++	anyka_musb_phy_restart(glue);
++
++	ret = regmap_update_bits(glue->l2, ANYKA_L2_ASSIGN1,
++				 ANYKA_L2_ASSIGN1_USB,
++				 ANYKA_L2_ASSIGN1_USB_BUFS);
++	if (ret)
++		return ret;
++
++	anyka_musb = glue;
++	writel(0, glue->mregs + ANYKA_MUSB_MODE_STATUS);
++	writel(0, glue->mregs + ANYKA_MUSB_WRITE_FORBID);
++
++	musb->isr = anyka_musb_interrupt;
++
++	/* The glue does not support runtime PM. */
++	pm_runtime_get(musb->controller);
++
++	return 0;
++}
++
++static int anyka_musb_exit(struct musb *musb)
++{
++	struct anyka_musb *glue = dev_get_drvdata(musb->controller->parent);
++
++	cancel_work_sync(&glue->phy_work);
++	pm_runtime_put(musb->controller);
++	reset_control_assert(glue->rst);
++	anyka_musb = NULL;
++
++	return 0;
++}
++
++static int anyka_musb_fs_init(struct musb *musb)
++{
++	struct anyka_musb *glue = dev_get_drvdata(musb->controller->parent);
++	int ret;
++
++	ret = anyka_musb_reset(glue);
++	if (ret)
++		return ret;
++
++	ret = regmap_clear_bits(glue->sysctrl, ANYKA_SYS_MULFUN_CON1,
++				ANYKA_MULFUN_FS_STOP);
++	if (ret)
++		return ret;
++	usleep_range(1000, 2000);
++
++	musb->isr = anyka_musb_interrupt;
++
++	/* The glue does not support runtime PM. */
++	pm_runtime_get(musb->controller);
++
++	return 0;
++}
++
++static int anyka_musb_fs_exit(struct musb *musb)
++{
++	struct anyka_musb *glue = dev_get_drvdata(musb->controller->parent);
++
++	pm_runtime_put(musb->controller);
++	regmap_set_bits(glue->sysctrl, ANYKA_SYS_MULFUN_CON1,
++			ANYKA_MULFUN_FS_STOP);
++	reset_control_assert(glue->rst);
++
++	return 0;
++}
++
++static const struct musb_platform_ops anyka_musb_ops = {
++	.quirks		= MUSB_INDEXED_EP | MUSB_FIXED_HW_EP,
++	.init		= anyka_musb_init,
++	.exit		= anyka_musb_exit,
++	.enable		= anyka_musb_enable,
++	.readb		= anyka_musb_readb,
++	.writeb		= anyka_musb_writeb,
++	.writew		= anyka_musb_writew,
++	.read_fifo	= anyka_musb_read_fifo,
++	.write_fifo	= anyka_musb_write_fifo,
++	.get_toggle	= anyka_musb_get_toggle,
++	.set_toggle	= anyka_musb_set_toggle,
++};
++
++static const struct musb_hdrc_config anyka_musb_config = {
++	.num_eps	= ANYKA_MUSB_NUM_EPS,
++	.ram_bits	= 9,
++};
++
++/* The full speed controller is a plain MUSB with five 64-byte FIFOs. */
++static const struct musb_platform_ops anyka_musb_fs_ops = {
++	.quirks		= MUSB_INDEXED_EP | MUSB_FIXED_HW_EP,
++	.init		= anyka_musb_fs_init,
++	.exit		= anyka_musb_fs_exit,
++	.readb		= anyka_musb_readb,
++	.writeb		= anyka_musb_writeb,
++	.writew		= anyka_musb_writew,
++};
++
++static const struct musb_hdrc_config anyka_musb_fs_config = {
++	.num_eps	= 6,
++	.ram_bits	= 7,
++};
++
++static int anyka_musb_map_window(struct platform_device *pdev,
++				 const char *name, resource_size_t size,
++				 void __iomem **base)
++{
++	struct resource *res;
++
++	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, name);
++	if (!res || resource_size(res) < size)
++		return dev_err_probe(&pdev->dev, -EINVAL,
++				     "missing or short \"%s\" region\n", name);
++
++	/* The core requests the controller region, so do not request these. */
++	*base = devm_ioremap(&pdev->dev, res->start, size);
++	if (!*base)
++		return -ENOMEM;
++
++	return 0;
++}
++
++static int anyka_musb_probe_hs(struct platform_device *pdev,
++			       struct anyka_musb *glue)
++{
++	struct device *dev = &pdev->dev;
++	struct gpio_desc *gpiod;
++	struct clk *clk;
++	void __iomem *base;
++	int ret;
++
++	glue->l2 = syscon_regmap_lookup_by_phandle(dev->of_node,
++						   "anyka,l2-syscon");
++	if (IS_ERR(glue->l2))
++		return dev_err_probe(dev, PTR_ERR(glue->l2),
++				     "no L2 controller\n");
++
++	/*
++	 * This line grounds the ID pin of the controller, which makes it an
++	 * A-device, and the core then sees connect and disconnect.
++	 */
++	gpiod = devm_gpiod_get(dev, "host-enable", GPIOD_OUT_HIGH);
++	if (IS_ERR(gpiod))
++		return dev_err_probe(dev, PTR_ERR(gpiod),
++				     "no host enable GPIO\n");
++
++	clk = devm_clk_get_enabled(dev, "l2");
++	if (IS_ERR(clk))
++		return dev_err_probe(dev, PTR_ERR(clk), "no l2 clock\n");
++
++	ret = anyka_musb_map_window(pdev, "l2-ctrl", 0x80, &base);
++	if (ret)
++		return ret;
++	glue->window[0] = base;
++	glue->window[1] = base + 0x40;
++
++	ret = anyka_musb_map_window(pdev, "l2-bulk", 0x600, &base);
++	if (ret)
++		return ret;
++	glue->window[2] = base;
++	glue->window[3] = base + 0x200;
++	glue->window[4] = base + 0x400;
++
++	return 0;
++}
++
++static int anyka_musb_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	bool full_speed = of_device_get_match_data(dev);
++	struct musb_hdrc_platform_data pdata = { };
++	struct platform_device_info pinfo = { };
++	struct anyka_musb *glue;
++	struct clk *clk;
++	int ret;
++
++	glue = devm_kzalloc(dev, sizeof(*glue), GFP_KERNEL);
++	if (!glue)
++		return -ENOMEM;
++
++	glue->sysctrl = syscon_regmap_lookup_by_phandle(dev->of_node, "syscon");
++	if (IS_ERR(glue->sysctrl))
++		return dev_err_probe(dev, PTR_ERR(glue->sysctrl),
++				     "no system controller\n");
++
++	glue->rst = devm_reset_control_get_exclusive(dev, NULL);
++	if (IS_ERR(glue->rst))
++		return dev_err_probe(dev, PTR_ERR(glue->rst), "no reset\n");
++
++	clk = devm_clk_get_enabled(dev, "usb");
++	if (IS_ERR(clk))
++		return dev_err_probe(dev, PTR_ERR(clk), "no usb clock\n");
++
++	if (!full_speed) {
++		ret = anyka_musb_probe_hs(pdev, glue);
++		if (ret)
++			return ret;
++	}
++
++	platform_set_drvdata(pdev, glue);
++
++	pdata.mode = MUSB_HOST;
++	pdata.config = full_speed ? &anyka_musb_fs_config : &anyka_musb_config;
++	pdata.platform_ops = full_speed ? &anyka_musb_fs_ops : &anyka_musb_ops;
++
++	pinfo.name = "musb-hdrc";
++	pinfo.id = PLATFORM_DEVID_AUTO;
++	pinfo.parent = dev;
++	pinfo.fwnode = of_fwnode_handle(dev->of_node);
++	pinfo.of_node_reused = true;
++	pinfo.res = pdev->resource;
++	pinfo.num_res = pdev->num_resources;
++	pinfo.data = &pdata;
++	pinfo.size_data = sizeof(pdata);
++
++	glue->musb_pdev = platform_device_register_full(&pinfo);
++	if (IS_ERR(glue->musb_pdev))
++		return dev_err_probe(dev, PTR_ERR(glue->musb_pdev),
++				     "cannot register the musb device\n");
++
++	return 0;
++}
++
++static void anyka_musb_remove(struct platform_device *pdev)
++{
++	struct anyka_musb *glue = platform_get_drvdata(pdev);
++
++	platform_device_unregister(glue->musb_pdev);
++}
++
++static const struct of_device_id anyka_musb_match[] = {
++	{ .compatible = "anyka,ak7802-musb" },
++	{ .compatible = "anyka,ak7802-musb-fs", .data = (void *)true },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, anyka_musb_match);
++
++static struct platform_driver anyka_musb_driver = {
++	.probe = anyka_musb_probe,
++	.remove = anyka_musb_remove,
++	.driver = {
++		.name = "musb-anyka",
++		.of_match_table = anyka_musb_match,
++	},
++};
++module_platform_driver(anyka_musb_driver);
++
++MODULE_DESCRIPTION("Anyka AK7802 MUSB glue layer");
++MODULE_LICENSE("GPL");

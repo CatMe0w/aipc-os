@@ -88,41 +88,43 @@ if [ -z "$cross" ]; then
     }
 fi
 
-# blob_needs_staging <file name> <sha256>
+# blob_needs_staging <path under $firmware> <sha256>
 blob_needs_staging() {
-    [ ! -f "$blob_dir/$1" ] || ! matches_sha256 "$blob_dir/$1" "$2"
+    [ ! -f "$firmware/$1" ] || ! matches_sha256 "$firmware/$1" "$2"
 }
 
-# install_blob <file name> <sha256>, from $staged
+# install_blob <path under $firmware> <sha256>, from $staged
 install_blob() {
-    cp "$staged/$1" "$blob_dir/$1"
-    check_sha256 "$blob_dir/$1" "$2"
+    cp "$staged/$1" "$firmware/$1"
+    check_sha256 "$firmware/$1" "$2"
 }
 
 mkdir -p "$download" "$blob_dir"
 
-if blob_needs_staging athwlan.bin.z77 "$ATHWLAN_SHA256" ||
-   blob_needs_staging data.patch.hw2_0.bin "$DATA_PATCH_SHA256" ||
-   blob_needs_staging eeprom.bin "$EEPROM_SHA256" ||
-   blob_needs_staging eeprom.data "$EEPROM_DATA_SHA256"; then
+if blob_needs_staging ath6k/AR6002/athwlan.bin.z77 "$ATHWLAN_SHA256" ||
+   blob_needs_staging ath6k/AR6002/data.patch.hw2_0.bin "$DATA_PATCH_SHA256" ||
+   blob_needs_staging ath6k/AR6002/eeprom.bin "$EEPROM_SHA256" ||
+   blob_needs_staging ath6k/AR6002/eeprom.data "$EEPROM_DATA_SHA256" ||
+   blob_needs_staging rt2870.bin "$RT2870_SHA256"; then
     firmware_tarball="$download/$(basename "$FIRMWARE_URL")"
     download_file "$FIRMWARE_URL" "$firmware_tarball"
 
-    echo "Staging the AR6002 firmware"
+    echo "Staging the AR6002 and RT2870 firmware"
     temporary="$(mktemp -d "$build/.firmware.XXXXXX")"
     trap 'rm -rf "$temporary"' EXIT
     tar -xJf "$firmware_tarball" -C "$temporary" --strip-components=1 \
-        --wildcards --no-anchored 'ath6k/AR6002/*'
-    staged="$temporary/ath6k/AR6002"
+        --wildcards --no-anchored 'ath6k/AR6002/*' 'rt2870.bin'
+    staged="$temporary"
 
-    install_blob athwlan.bin.z77 "$ATHWLAN_SHA256"
-    install_blob data.patch.hw2_0.bin "$DATA_PATCH_SHA256"
-    install_blob eeprom.bin "$EEPROM_SHA256"
-    install_blob eeprom.data "$EEPROM_DATA_SHA256"
+    install_blob ath6k/AR6002/athwlan.bin.z77 "$ATHWLAN_SHA256"
+    install_blob ath6k/AR6002/data.patch.hw2_0.bin "$DATA_PATCH_SHA256"
+    install_blob ath6k/AR6002/eeprom.bin "$EEPROM_SHA256"
+    install_blob ath6k/AR6002/eeprom.data "$EEPROM_DATA_SHA256"
+    install_blob rt2870.bin "$RT2870_SHA256"
 fi
 
 if [ "$firmware_only" = 1 ]; then
-    echo "Done: $blob_dir"
+    echo "Done: $firmware"
     exit 0
 fi
 

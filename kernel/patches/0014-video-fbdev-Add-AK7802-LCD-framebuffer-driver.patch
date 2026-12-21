@@ -1,17 +1,17 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: CatMe0w <CatMe0w@live.cn>
 Date: Fri, 1 May 2026 10:42:24 +0800
-Subject: [PATCH] video: fbdev: Add Anyka LCD framebuffer driver
+Subject: [PATCH] video: fbdev: Add AK7802 LCD framebuffer driver
 
 ---
  drivers/video/fbdev/Kconfig       |  13 +
  drivers/video/fbdev/Makefile      |   1 +
- drivers/video/fbdev/anyka-lcdfb.c | 671 ++++++++++++++++++++++++++++++
- 3 files changed, 685 insertions(+)
+ drivers/video/fbdev/anyka-lcdfb.c | 600 ++++++++++++++++++++++++++++++
+ 3 files changed, 614 insertions(+)
  create mode 100644 drivers/video/fbdev/anyka-lcdfb.c
 
 diff --git a/drivers/video/fbdev/Kconfig b/drivers/video/fbdev/Kconfig
-index e8cd8cb76..9b5777ce8 100644
+index e8cd8cb76..bc9c55129 100644
 --- a/drivers/video/fbdev/Kconfig
 +++ b/drivers/video/fbdev/Kconfig
 @@ -1775,6 +1775,19 @@ config FB_SIMPLE
@@ -19,7 +19,7 @@ index e8cd8cb76..9b5777ce8 100644
  	  through device tree, or plain old platform data.
  
 +config FB_ANYKA_LCD
-+	bool
++	bool "Anyka AK7802 LCD framebuffer support"
 +	depends on FB && OF && ARM && ARCH_ANYKA
 +	depends on BACKLIGHT_CLASS_DEVICE
 +	default y
@@ -48,10 +48,10 @@ index 0b17c8781..7f0b8d3d4 100644
  # the test framebuffer is last
 diff --git a/drivers/video/fbdev/anyka-lcdfb.c b/drivers/video/fbdev/anyka-lcdfb.c
 new file mode 100644
-index 000000000..6a58aad86
+index 000000000..f2f9605f8
 --- /dev/null
 +++ b/drivers/video/fbdev/anyka-lcdfb.c
-@@ -0,0 +1,671 @@
+@@ -0,0 +1,600 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Anyka AK7802 LCD controller framebuffer driver
@@ -62,6 +62,7 @@ index 000000000..6a58aad86
 +#include <linux/aperture.h>
 +#include <linux/backlight.h>
 +#include <linux/bitfield.h>
++#include <linux/clk.h>
 +#include <linux/delay.h>
 +#include <linux/errno.h>
 +#include <linux/fb.h>
@@ -72,9 +73,9 @@ index 000000000..6a58aad86
 +#include <linux/module.h>
 +#include <linux/of.h>
 +#include <linux/of_reserved_mem.h>
-+#include <linux/platform_data/simplefb.h>
 +#include <linux/platform_device.h>
 +#include <linux/regmap.h>
++#include <linux/reset.h>
 +#include <linux/spinlock.h>
 +#include <linux/wait.h>
 +#include <linux/workqueue.h>
@@ -83,6 +84,7 @@ index 000000000..6a58aad86
 +#define ANYKA_LCD_HEIGHT		480
 +#define ANYKA_LCD_STRIDE		1600
 +#define ANYKA_LCD_ACTIVE_SIZE		(ANYKA_LCD_STRIDE * ANYKA_LCD_HEIGHT)
++#define ANYKA_LCD_BPP			16
 +#define ANYKA_LCD_HTOTAL		1056
 +#define ANYKA_LCD_VTOTAL		508
 +#define ANYKA_LCD_PLL1_MHZ		248
@@ -122,12 +124,7 @@ index 000000000..6a58aad86
 +#define LCD_CLOCK_DIVIDER	GENMASK(7, 1)
 +#define LCD_CLOCK_VALID		BIT(0)
 +
-+#define SYSCTRL_CLOCK_GATE	0x00c
 +#define SYSCTRL_PWM		0x02c
-+#define SYSCTRL_SHAREPIN0	0x074
-+#define SYSCTRL_SHAREPIN1	0x078
-+#define SYSCTRL_LCD_CLK_EN_N	BIT(3)
-+#define SYSCTRL_LCD_RESET	BIT(19)
 +
 +#define AHB_LCD_PRIORITY_MASK	0x0000007f
 +
@@ -140,10 +137,19 @@ index 000000000..6a58aad86
 +	.type		= FB_TYPE_PACKED_PIXELS,
 +	.visual		= FB_VISUAL_TRUECOLOR,
 +	.ypanstep	= 1,
++	.line_length	= ANYKA_LCD_STRIDE,
 +	.accel		= FB_ACCEL_NONE,
 +};
 +
++/* The controller setup below is for RGB565 only. */
 +static const struct fb_var_screeninfo anyka_lcdfb_var = {
++	.xres		= ANYKA_LCD_WIDTH,
++	.yres		= ANYKA_LCD_HEIGHT,
++	.xres_virtual	= ANYKA_LCD_WIDTH,
++	.bits_per_pixel	= ANYKA_LCD_BPP,
++	.red		= { .offset = 11, .length = 5 },
++	.green		= { .offset = 5, .length = 6 },
++	.blue		= { .offset = 0, .length = 5 },
 +	.height		= -1,
 +	.width		= -1,
 +	.activate	= FB_ACTIVATE_NOW,
@@ -152,35 +158,23 @@ index 000000000..6a58aad86
 +
 +struct anyka_lcdfb_par {
 +	u32 palette[ANYKA_LCD_PSEUDOCMAP_SIZE];
++	struct device *dev;
 +	struct regmap *sysctrl;
++	struct reset_control *reset;
 +	void __iomem *lcd;
 +	void __iomem *ahb_priority;
 +	struct resource *mem;
 +	resource_size_t dma_base;
-+	u32 active_size;
-+	u32 width;
-+	u32 height;
-+	u32 stride;
 +	u32 max_yres_virtual;
 +	u32 divider;
 +	unsigned int frame_ms;
++	int irq;
 +
 +	spinlock_t lock;
 +	u32 vsync_count;
 +	wait_queue_head_t vsync_wait;
 +	struct work_struct restart_work;
 +};
-+
-+struct anyka_lcdfb_params {
-+	u32 width;
-+	u32 height;
-+	u32 stride;
-+	u32 divider;
-+	struct simplefb_format *format;
-+	struct resource memory;
-+};
-+
-+static struct simplefb_format anyka_lcdfb_formats[] = SIMPLEFB_FORMATS;
 +
 +static void anyka_lcdfb_writel(struct anyka_lcdfb_par *par, u32 offset, u32 value)
 +{
@@ -195,22 +189,13 @@ index 000000000..6a58aad86
 +	u32 cr = red >> (16 - info->var.red.length);
 +	u32 cg = green >> (16 - info->var.green.length);
 +	u32 cb = blue >> (16 - info->var.blue.length);
-+	u32 value;
 +
 +	if (regno >= ANYKA_LCD_PSEUDOCMAP_SIZE)
 +		return -EINVAL;
 +
-+	value = (cr << info->var.red.offset) |
-+		(cg << info->var.green.offset) |
-+		(cb << info->var.blue.offset);
-+
-+	if (info->var.transp.length > 0) {
-+		u32 mask = (1 << info->var.transp.length) - 1;
-+
-+		value |= mask << info->var.transp.offset;
-+	}
-+
-+	palette[regno] = value;
++	palette[regno] = (cr << info->var.red.offset) |
++			 (cg << info->var.green.offset) |
++			 (cb << info->var.blue.offset);
 +	return 0;
 +}
 +
@@ -223,8 +208,14 @@ index 000000000..6a58aad86
 +	    var->xres_virtual != ANYKA_LCD_WIDTH ||
 +	    var->yres_virtual < ANYKA_LCD_HEIGHT ||
 +	    var->yres_virtual > par->max_yres_virtual ||
-+	    var->bits_per_pixel != 16)
++	    var->bits_per_pixel != ANYKA_LCD_BPP)
 +		return -EINVAL;
++
++	var->red = anyka_lcdfb_var.red;
++	var->green = anyka_lcdfb_var.green;
++	var->blue = anyka_lcdfb_var.blue;
++	var->transp = anyka_lcdfb_var.transp;
++	var->vmode = anyka_lcdfb_var.vmode;
 +
 +	return 0;
 +}
@@ -320,7 +311,7 @@ index 000000000..6a58aad86
 +	struct anyka_lcdfb_par *par = container_of(work, struct anyka_lcdfb_par,
 +						   restart_work);
 +
-+	pr_warn_ratelimited("anyka-lcdfb: scan out error, restarting\n");
++	dev_warn_ratelimited(par->dev, "scan out error, restarting\n");
 +
 +	anyka_lcdfb_writel(par, LCD_OPER, LCD_OPER_STOP);
 +	msleep(par->frame_ms + 1);
@@ -369,14 +360,15 @@ index 000000000..6a58aad86
 +static void anyka_lcdfb_destroy(struct fb_info *info)
 +{
 +	struct anyka_lcdfb_par *par = info->par;
++	struct resource *mem = par->mem;
 +
 +	if (info->screen_base)
 +		iounmap(info->screen_base);
 +
 +	framebuffer_release(info);
 +
-+	if (par->mem)
-+		release_mem_region(par->mem->start, resource_size(par->mem));
++	if (mem)
++		release_mem_region(mem->start, resource_size(mem));
 +}
 +
 +static const struct fb_ops anyka_lcdfb_ops = {
@@ -390,95 +382,29 @@ index 000000000..6a58aad86
 +	.fb_blank	= anyka_lcdfb_blank,
 +};
 +
-+static int anyka_lcdfb_parse_dt(struct platform_device *pdev,
-+				struct anyka_lcdfb_params *params)
++static int anyka_lcdfb_parse_dt(struct platform_device *pdev, u32 *divider,
++				struct resource *memory)
 +{
 +	struct device_node *np = pdev->dev.of_node;
-+	const char *format;
-+	int i;
 +	int ret;
 +
-+	ret = of_property_read_u32(np, "width", &params->width);
-+	if (ret)
-+		return dev_err_probe(&pdev->dev, ret, "missing width property\n");
-+
-+	ret = of_property_read_u32(np, "height", &params->height);
-+	if (ret)
-+		return dev_err_probe(&pdev->dev, ret, "missing height property\n");
-+
-+	ret = of_property_read_u32(np, "stride", &params->stride);
-+	if (ret)
-+		return dev_err_probe(&pdev->dev, ret, "missing stride property\n");
-+
-+	ret = of_property_read_string(np, "format", &format);
-+	if (ret)
-+		return dev_err_probe(&pdev->dev, ret, "missing format property\n");
-+
-+	params->format = NULL;
-+	for (i = 0; i < ARRAY_SIZE(anyka_lcdfb_formats); i++) {
-+		if (strcmp(format, anyka_lcdfb_formats[i].name))
-+			continue;
-+
-+		params->format = &anyka_lcdfb_formats[i];
-+		break;
-+	}
-+
-+	if (!params->format)
-+		return dev_err_probe(&pdev->dev, -EINVAL,
-+				     "unsupported format '%s'\n", format);
-+
-+	if (params->width != ANYKA_LCD_WIDTH ||
-+	    params->height != ANYKA_LCD_HEIGHT ||
-+	    params->stride != ANYKA_LCD_STRIDE ||
-+	    params->format->bits_per_pixel != 16)
-+		return dev_err_probe(&pdev->dev, -EINVAL,
-+				     "unsupported AK7802 LCD mode\n");
-+
-+	params->divider = ANYKA_LCD_DEFAULT_DIVIDER;
-+	of_property_read_u32(np, "anyka,pixel-clock-divider", &params->divider);
-+	if (!params->divider ||
-+	    params->divider > FIELD_MAX(LCD_CLOCK_DIVIDER))
++	*divider = ANYKA_LCD_DEFAULT_DIVIDER;
++	of_property_read_u32(np, "anyka,pixel-clock-divider", divider);
++	if (!*divider || *divider > FIELD_MAX(LCD_CLOCK_DIVIDER))
 +		return dev_err_probe(&pdev->dev, -EINVAL,
 +				     "invalid pixel clock divider %u\n",
-+				     params->divider);
++				     *divider);
 +
-+	ret = of_reserved_mem_region_to_resource(np, 0, &params->memory);
++	ret = of_reserved_mem_region_to_resource(np, 0, memory);
 +	if (ret)
 +		return dev_err_probe(&pdev->dev, ret,
 +				     "missing framebuffer memory-region\n");
 +
-+	if (resource_size(&params->memory) < ANYKA_LCD_ACTIVE_SIZE)
++	if (resource_size(memory) < ANYKA_LCD_ACTIVE_SIZE)
 +		return dev_err_probe(&pdev->dev, -EINVAL,
 +				     "framebuffer memory-region too small\n");
 +
 +	return 0;
-+}
-+
-+static int anyka_lcdfb_init_sysctrl(struct anyka_lcdfb_par *par)
-+{
-+	u32 clk_gate;
-+	int ret;
-+
-+	ret = regmap_write(par->sysctrl, SYSCTRL_SHAREPIN0, 0x00000008);
-+	if (ret)
-+		return ret;
-+
-+	ret = regmap_write(par->sysctrl, SYSCTRL_SHAREPIN1, 0x564f0010);
-+	if (ret)
-+		return ret;
-+
-+	ret = regmap_read(par->sysctrl, SYSCTRL_CLOCK_GATE, &clk_gate);
-+	if (ret)
-+		return ret;
-+
-+	clk_gate &= ~SYSCTRL_LCD_CLK_EN_N;
-+
-+	ret = regmap_write(par->sysctrl, SYSCTRL_CLOCK_GATE,
-+			   clk_gate | SYSCTRL_LCD_RESET);
-+	if (ret)
-+		return ret;
-+
-+	return regmap_write(par->sysctrl, SYSCTRL_CLOCK_GATE, clk_gate);
 +}
 +
 +static void anyka_lcdfb_set_ahb_priority(struct anyka_lcdfb_par *par)
@@ -535,16 +461,17 @@ index 000000000..6a58aad86
 +		.brightness	= BACKLIGHT_DEFAULT,
 +		.scale		= BACKLIGHT_SCALE_LINEAR,
 +	};
-+	struct anyka_lcdfb_params params;
 +	struct anyka_lcdfb_par *par;
 +	struct backlight_device *bl;
 +	struct fb_info *info;
++	struct clk *clk;
 +	struct resource *mem;
-+	struct resource *res;
++	struct resource res;
++	u32 divider;
 +	int irq;
 +	int ret;
 +
-+	ret = anyka_lcdfb_parse_dt(pdev, &params);
++	ret = anyka_lcdfb_parse_dt(pdev, &divider, &res);
 +	if (ret)
 +		return ret;
 +
@@ -552,12 +479,11 @@ index 000000000..6a58aad86
 +	if (irq < 0)
 +		return irq;
 +
-+	res = &params.memory;
-+	mem = request_mem_region(res->start, resource_size(res), "anyka-lcdfb");
++	mem = request_mem_region(res.start, resource_size(&res), "anyka-lcdfb");
 +	if (!mem) {
 +		dev_warn(&pdev->dev,
-+			 "cannot reserve framebuffer memory at %pR\n", res);
-+		mem = res;
++			 "cannot reserve framebuffer memory at %pR\n", &res);
++		mem = &res;
 +	}
 +
 +	info = framebuffer_alloc(sizeof(*par), &pdev->dev);
@@ -568,14 +494,11 @@ index 000000000..6a58aad86
 +
 +	platform_set_drvdata(pdev, info);
 +	par = info->par;
-+	par->width = params.width;
-+	par->height = params.height;
-+	par->stride = params.stride;
-+	par->active_size = params.stride * params.height;
-+	par->max_yres_virtual = resource_size(mem) / params.stride;
-+	par->divider = params.divider;
++	par->dev = &pdev->dev;
++	par->max_yres_virtual = resource_size(mem) / ANYKA_LCD_STRIDE;
++	par->divider = divider;
 +	par->frame_ms = DIV_ROUND_UP(ANYKA_LCD_HTOTAL * ANYKA_LCD_VTOTAL *
-+				     2 * (params.divider + 1),
++				     2 * (divider + 1),
 +				     ANYKA_LCD_PLL1_MHZ * 1000);
 +	par->dma_base = mem->start & ANYKA_LCD_DMA_MASK;
 +	spin_lock_init(&par->lock);
@@ -602,6 +525,18 @@ index 000000000..6a58aad86
 +		goto err_release_fb;
 +	}
 +
++	clk = devm_clk_get_enabled(&pdev->dev, NULL);
++	if (IS_ERR(clk)) {
++		ret = PTR_ERR(clk);
++		goto err_release_fb;
++	}
++
++	par->reset = devm_reset_control_get_exclusive(&pdev->dev, NULL);
++	if (IS_ERR(par->reset)) {
++		ret = PTR_ERR(par->reset);
++		goto err_release_fb;
++	}
++
 +	bl = devm_backlight_device_register(&pdev->dev, dev_name(&pdev->dev),
 +					    &pdev->dev, par,
 +					    &anyka_lcdfb_bl_ops, &bl_props);
@@ -614,23 +549,14 @@ index 000000000..6a58aad86
 +	info->fix = anyka_lcdfb_fix;
 +	info->fix.smem_start = mem->start;
 +	info->fix.smem_len = resource_size(mem);
-+	info->fix.line_length = params.stride;
 +
 +	info->var = anyka_lcdfb_var;
-+	info->var.xres = params.width;
-+	info->var.yres = params.height;
-+	info->var.xres_virtual = params.width;
 +	info->var.yres_virtual = par->max_yres_virtual;
-+	info->var.bits_per_pixel = params.format->bits_per_pixel;
-+	info->var.red = params.format->red;
-+	info->var.green = params.format->green;
-+	info->var.blue = params.format->blue;
-+	info->var.transp = params.format->transp;
 +
 +	info->flags = FBINFO_HWACCEL_YPAN | FBINFO_PARTIAL_PAN_OK;
 +	info->fbops = &anyka_lcdfb_ops;
 +	info->pseudo_palette = par->palette;
-+	info->screen_size = par->max_yres_virtual * params.stride;
++	info->screen_size = par->max_yres_virtual * ANYKA_LCD_STRIDE;
 +	info->screen_base = ioremap_wc(info->fix.smem_start,
 +				       info->fix.smem_len);
 +	if (!info->screen_base) {
@@ -647,32 +573,32 @@ index 000000000..6a58aad86
 +		goto err_unmap;
 +	}
 +
-+	if (mem != res)
++	if (mem != &res)
 +		par->mem = mem;
 +
 +	memset_io(info->screen_base, 0, info->screen_size);
 +
-+	ret = anyka_lcdfb_init_sysctrl(par);
++	ret = reset_control_reset(par->reset);
 +	if (ret)
 +		goto err_unmap;
 +
 +	anyka_lcdfb_set_ahb_priority(par);
 +	anyka_lcdfb_program_controller(par);
 +
-+	ret = devm_request_irq(&pdev->dev, irq, anyka_lcdfb_irq, 0,
-+			       dev_name(&pdev->dev), par);
++	par->irq = irq;
++	ret = request_irq(irq, anyka_lcdfb_irq, 0, dev_name(&pdev->dev), par);
 +	if (ret)
 +		goto err_unmap;
 +
-+	mdelay(30);
++	msleep(30);
 +	ret = backlight_update_status(bl);
 +	if (ret)
-+		goto err_unmap;
++		goto err_free_irq;
 +
 +	ret = register_framebuffer(info);
 +	if (ret < 0) {
 +		dev_err(&pdev->dev, "unable to register framebuffer: %d\n", ret);
-+		goto err_unmap;
++		goto err_free_irq;
 +	}
 +
 +	dev_info(&pdev->dev,
@@ -683,14 +609,16 @@ index 000000000..6a58aad86
 +
 +	return 0;
 +
-+err_unmap:
++err_free_irq:
 +	anyka_lcdfb_writel(par, LCD_INT_EN, 0);
++	free_irq(par->irq, par);
 +	cancel_work_sync(&par->restart_work);
++err_unmap:
 +	iounmap(info->screen_base);
 +err_release_fb:
 +	framebuffer_release(info);
 +err_release_mem:
-+	if (mem != res)
++	if (mem != &res)
 +		release_mem_region(mem->start, resource_size(mem));
 +	return ret;
 +}
@@ -701,6 +629,7 @@ index 000000000..6a58aad86
 +	struct anyka_lcdfb_par *par = info->par;
 +
 +	anyka_lcdfb_writel(par, LCD_INT_EN, 0);
++	free_irq(par->irq, par);
 +	cancel_work_sync(&par->restart_work);
 +	unregister_framebuffer(info);
 +}

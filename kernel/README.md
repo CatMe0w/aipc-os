@@ -1,6 +1,6 @@
 # Linux kernel
 
-Linux v7.3 (`c03c1a14507dfaf8b856c2608f9ac216021fc222`) patches and configuration for the AIPC netbook.
+Linux v7.3.10 (`ea5adf2e9e933a41805de530979d773340ee0cc0`) patches and configuration for the AIPC netbook.
 
 ## Limitations
 
@@ -16,7 +16,7 @@ Run `make kernel` from the repository root (wraps `./kernel/build.sh`), producin
 ./kernel/build.sh --firmware-only
 
 cd kernel/build
-git clone --depth 1 --branch v7.3 --single-branch https://github.com/torvalds/linux
+git clone --depth 1 --branch v7.3.10 --single-branch https://github.com/gregkh/linux
 cd linux
 git am ../../patches/*.patch
 
@@ -31,9 +31,9 @@ To re-export the patch series:
 
 ```sh
 rm -f ../../patches/*.patch
-git format-patch --no-numbered --zero-commit --no-signature -o ../../patches v7.3..HEAD
+git format-patch --no-numbered --zero-commit --no-signature -o ../../patches v7.3.10..HEAD
 ```
 
 ## License
 
-Kernel patches are GPLv2 ([COPYING](COPYING)). Bundled Wi-Fi firmware is licensed separately ([LICENCE.atheros_firmware](LICENCE.atheros_firmware)).
+Kernel patches are GPLv2 ([COPYING](COPYING)). Bundled Wi-Fi firmware is licensed separately ([LICENCE.atheros_firmware](LICENCE.atheros_firmware), [LICENCE.ralink-firmware.txt](LICENCE.ralink-firmware.txt)).

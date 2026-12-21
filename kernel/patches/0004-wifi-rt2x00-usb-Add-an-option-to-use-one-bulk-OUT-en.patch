@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: CatMe0w <CatMe0w@live.cn>
+Date: Sat, 19 Dec 2026 23:46:39 -0600
+Subject: [PATCH] wifi: rt2x00: usb: Add an option to use one bulk OUT endpoint
+
+---
+ drivers/net/wireless/ralink/rt2x00/Kconfig     | 11 +++++++++++
+ drivers/net/wireless/ralink/rt2x00/rt2x00usb.c |  7 ++++++-
+ 2 files changed, 17 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/net/wireless/ralink/rt2x00/Kconfig b/drivers/net/wireless/ralink/rt2x00/Kconfig
+index 17f063fc0..2f345cf33 100644
+--- a/drivers/net/wireless/ralink/rt2x00/Kconfig
++++ b/drivers/net/wireless/ralink/rt2x00/Kconfig
+@@ -234,6 +234,17 @@ config RT2X00_LIB_USB
+ 	tristate
+ 	select RT2X00_LIB
+ 
++config RT2X00_LIB_USB_SINGLE_TX_EP
++	bool "Send all TX queues through one bulk OUT endpoint"
++	depends on RT2X00_LIB_USB
++	help
++	  Use only the first bulk OUT endpoint of the device for all TX
++	  queues. This suits USB host controllers that have too few
++	  hardware endpoints for one endpoint per queue. TX queues then
++	  lose their WMM priority in the device.
++
++	  This sets the default of the single_tx_ep module parameter.
++
+ config RT2X00_LIB
+ 	tristate
+ 
+diff --git a/drivers/net/wireless/ralink/rt2x00/rt2x00usb.c b/drivers/net/wireless/ralink/rt2x00/rt2x00usb.c
+index 47e427ea8..71aab156d 100644
+--- a/drivers/net/wireless/ralink/rt2x00/rt2x00usb.c
++++ b/drivers/net/wireless/ralink/rt2x00/rt2x00usb.c
+@@ -20,6 +20,10 @@
+ #include "rt2x00.h"
+ #include "rt2x00usb.h"
+ 
++static bool single_tx_ep = IS_ENABLED(CONFIG_RT2X00_LIB_USB_SINGLE_TX_EP);
++module_param(single_tx_ep, bool, 0444);
++MODULE_PARM_DESC(single_tx_ep, "Send all TX queues through the first bulk OUT endpoint");
++
+ static bool rt2x00usb_check_usb_error(struct rt2x00_dev *rt2x00dev, int status)
+ {
+ 	if (status == -ENODEV || status == -ENOENT)
+@@ -617,7 +621,8 @@ static int rt2x00usb_find_endpoints(struct rt2x00_dev *rt2x00dev)
+ 		if (usb_endpoint_is_bulk_in(ep_desc)) {
+ 			rt2x00usb_assign_endpoint(rt2x00dev->rx, ep_desc);
+ 		} else if (usb_endpoint_is_bulk_out(ep_desc) &&
+-			   (queue != queue_end(rt2x00dev))) {
++			   (queue != queue_end(rt2x00dev)) &&
++			   !(single_tx_ep && tx_ep_desc)) {
+ 			rt2x00usb_assign_endpoint(queue, ep_desc);
+ 			queue = queue_next(queue);
+ 

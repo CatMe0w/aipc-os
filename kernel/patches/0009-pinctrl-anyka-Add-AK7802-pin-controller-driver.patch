@@ -4,173 +4,109 @@ Date: Sat, 1 Aug 2026 23:51:57 +0800
 Subject: [PATCH] pinctrl: anyka: Add AK7802 pin controller driver
 
 ---
- arch/arm/boot/dts/anyka/ak7802-netbook.dts |   4 +
- arch/arm/boot/dts/anyka/ak7802.dtsi        |  33 ++
- arch/arm/mach-anyka/Kconfig                |   2 +
- drivers/pinctrl/Kconfig                    |  13 +
- drivers/pinctrl/Makefile                   |   1 +
- drivers/pinctrl/pinctrl-anyka.c            | 375 +++++++++++++++++++++
- drivers/spi/spi-ak88.c                     |  46 ---
- drivers/video/fbdev/anyka-lcdfb.c          |  10 -
- 8 files changed, 428 insertions(+), 56 deletions(-)
+ drivers/pinctrl/Kconfig         |  16 +
+ drivers/pinctrl/Makefile        |   1 +
+ drivers/pinctrl/pinctrl-anyka.c | 728 ++++++++++++++++++++++++++++++++
+ 3 files changed, 745 insertions(+)
  create mode 100644 drivers/pinctrl/pinctrl-anyka.c
 
-diff --git a/arch/arm/boot/dts/anyka/ak7802-netbook.dts b/arch/arm/boot/dts/anyka/ak7802-netbook.dts
-index f435d1eb6..726bfe220 100644
---- a/arch/arm/boot/dts/anyka/ak7802-netbook.dts
-+++ b/arch/arm/boot/dts/anyka/ak7802-netbook.dts
-@@ -38,6 +38,8 @@ display_reserved: framebuffer@33b00000 {
- };
- 
- &lcd0 {
-+	pinctrl-names = "default";
-+	pinctrl-0 = <&lcd_pins>;
- 	status = "okay";
- 	memory-region = <&display_reserved>;
- 	width = <800>;
-@@ -52,6 +54,8 @@ &usb0 {
- };
- 
- &spi0 {
-+	pinctrl-names = "default";
-+	pinctrl-0 = <&spi1_pins>;
- 	cs-gpios = <&gpio 84 GPIO_ACTIVE_LOW>;
- 	anyka,input-clock-hz = <248000000>;
- 	status = "okay";
-diff --git a/arch/arm/boot/dts/anyka/ak7802.dtsi b/arch/arm/boot/dts/anyka/ak7802.dtsi
-index a6bd80bf0..283dec269 100644
---- a/arch/arm/boot/dts/anyka/ak7802.dtsi
-+++ b/arch/arm/boot/dts/anyka/ak7802.dtsi
-@@ -19,6 +19,39 @@ sysctrl: system-controller@8000000 {
- 		reg = <0x8000000 0x1000>;
- 	};
- 
-+	pinctrl: pinctrl {
-+		compatible = "anyka,ak7802-pinctrl";
-+		syscon = <&sysctrl>;
-+
-+		lcd_pins: lcd-pins {
-+			function = "lcd";
-+			groups = "lcd";
-+		};
-+
-+		spi1_pins: spi1-pins {
-+			function = "spi1";
-+			groups = "spi1";
-+			bias-disable;
-+		};
-+
-+		nand_pins: nand-pins {
-+			function = "nand";
-+			groups = "nand";
-+		};
-+
-+		sdmmc_pins: sdmmc-pins {
-+			function = "sdmmc";
-+			groups = "sdmmc1", "sdmmc2";
-+			bias-pull-up;
-+		};
-+
-+		sdio_pins: sdio-pins {
-+			function = "sdio";
-+			groups = "sdio";
-+			bias-pull-up;
-+		};
-+	};
-+
- 	gpio: gpio-controller@8000074 {
- 		compatible = "anyka,ak880x-gpio";
- 		reg = <0x8000074 0x8c>;
-diff --git a/arch/arm/mach-anyka/Kconfig b/arch/arm/mach-anyka/Kconfig
-index 428c6e21b..20c45c840 100644
---- a/arch/arm/mach-anyka/Kconfig
-+++ b/arch/arm/mach-anyka/Kconfig
-@@ -11,6 +11,8 @@ menuconfig ARCH_ANYKA
- 	select GPIOLIB
- 	select IRQ_DOMAIN
- 	select MFD_SYSCON
-+	select PINCTRL
-+	select PINCTRL_ANYKA
- 	select SPI
- 	select USE_OF
- 	help
 diff --git a/drivers/pinctrl/Kconfig b/drivers/pinctrl/Kconfig
-index e1ab3a916..1775b7b23 100644
+index e1ab3a916..ba71d3436 100644
 --- a/drivers/pinctrl/Kconfig
 +++ b/drivers/pinctrl/Kconfig
-@@ -84,6 +84,19 @@ config PINCTRL_APPLE_GPIO
+@@ -84,6 +84,22 @@ config PINCTRL_APPLE_GPIO
  	  This driver can also be built as a module. If so, the module
  	  will be called pinctrl-apple-gpio.
  
 +config PINCTRL_ANYKA
-+	bool "Anyka AK78/AK88/AK98 pin controller"
-+	depends on OF && MFD_SYSCON
++	bool "Anyka AK7802 pin and GPIO controller"
++	depends on ARCH_ANYKA || COMPILE_TEST
++	depends on OF
++	select GPIOLIB
++	select GPIOLIB_IRQCHIP
 +	select PINMUX
 +	select PINCONF
 +	select GENERIC_PINCONF
 +	select GENERIC_PINCTRL_GROUPS
 +	select GENERIC_PINMUX_FUNCTIONS
 +	help
-+	  Say Y here to support the shared-pin mux controller found on
-+	  Anyka AK78/AK88/AK98 SoCs. This controls the SYSCTRL sharepin
-+	  and pull-up/down registers used by LCD, NAND, SPI, SD/MMC and SDIO.
++	  Say Y here to support the pin and GPIO controller of the Anyka
++	  AK7802. It controls the pin functions, pull and drive settings,
++	  and the GPIO lines and their interrupts.
 +
  config PINCTRL_ARTPEC6
  	bool "Axis ARTPEC-6 pin controller driver"
  	depends on MACH_ARTPEC6
 diff --git a/drivers/pinctrl/Makefile b/drivers/pinctrl/Makefile
-index a35d71135..0bb9c7620 100644
+index a35d71135..e6d96110f 100644
 --- a/drivers/pinctrl/Makefile
 +++ b/drivers/pinctrl/Makefile
-@@ -13,6 +13,7 @@ obj-$(CONFIG_OF)		+= devicetree.o
+@@ -12,6 +12,7 @@ obj-$(CONFIG_OF)		+= devicetree.o
+ 
  obj-$(CONFIG_PINCTRL_AMD)	+= pinctrl-amd.o
  obj-$(CONFIG_PINCTRL_AMDISP)	+= pinctrl-amdisp.o
- obj-$(CONFIG_PINCTRL_APPLE_GPIO) += pinctrl-apple-gpio.o
 +obj-$(CONFIG_PINCTRL_ANYKA)	+= pinctrl-anyka.o
+ obj-$(CONFIG_PINCTRL_APPLE_GPIO) += pinctrl-apple-gpio.o
  obj-$(CONFIG_PINCTRL_ARTPEC6)	+= pinctrl-artpec6.o
  obj-$(CONFIG_PINCTRL_AS3722)	+= pinctrl-as3722.o
- obj-$(CONFIG_PINCTRL_AT91)	+= pinctrl-at91.o
 diff --git a/drivers/pinctrl/pinctrl-anyka.c b/drivers/pinctrl/pinctrl-anyka.c
 new file mode 100644
-index 000000000..3a52304b3
+index 000000000..ceea3cea2
 --- /dev/null
 +++ b/drivers/pinctrl/pinctrl-anyka.c
-@@ -0,0 +1,375 @@
+@@ -0,0 +1,728 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
-+ * GPIO sharepin controller support for Anyka AK78/AK88/AK98 SoCs.
++ * Anyka AK7802 pin and GPIO controller driver
 + *
 + * Copyright (C) 2026 CatMe0w
 + * Based on vendor kernel code provided by:
 + * Copyright (C) 2001-2010 ANYKA LTD.
 + */
 +
-+#include <linux/bitops.h>
-+#include <linux/kernel.h>
-+#include <linux/mfd/syscon.h>
++#include <linux/bitmap.h>
++#include <linux/bits.h>
++#include <linux/gpio/driver.h>
++#include <linux/io.h>
++#include <linux/irq.h>
++#include <linux/irqchip/chained_irq.h>
 +#include <linux/mod_devicetable.h>
 +#include <linux/module.h>
-+#include <linux/mutex.h>
 +#include <linux/pinctrl/pinconf.h>
 +#include <linux/pinctrl/pinconf-generic.h>
 +#include <linux/pinctrl/pinctrl.h>
 +#include <linux/pinctrl/pinmux.h>
 +#include <linux/platform_device.h>
-+#include <linux/regmap.h>
-+#include <linux/slab.h>
++#include <linux/spinlock.h>
 +
 +#include "core.h"
 +#include "pinmux.h"
-+#include "pinctrl-utils.h"
 +
-+#define ANYKA_PINCTRL_PINS	117
++#define ANYKA_SHAREPIN_CON2	0x00
++#define ANYKA_SHAREPIN_CON1	0x04
++#define ANYKA_GPIO_DIR(g)	(0x08 + (g) * 8)	/* 1 = input */
++#define ANYKA_GPIO_OUT(g)	(0x0c + (g) * 8)
++#define ANYKA_PULL(g)		(0x28 + (g) * 4)
++#define ANYKA_GPIO_IN(g)	(0x48 + (g) * 4)
++#define ANYKA_IOCTRL1		0x60
++#define ANYKA_GPIO_INT_EN(g)	(0x6c + (g) * 4)
++#define ANYKA_GPIO_INT_POL(g)	(0x7c + (g) * 4)	/* 1 = active low */
 +
-+#define ANYKA_SHAREPIN_CON2	0x074
-+#define ANYKA_SHAREPIN_CON1	0x078
-+#define ANYKA_PULLDOWN1		0x09c
-+#define ANYKA_PULLDOWN2		0x0a0
-+#define ANYKA_PULLDOWN3		0x0a4
-+#define ANYKA_IOCTRL1		0x0d4
++#define ANYKA_NPINS		117
++#define ANYKA_GROUP_SIZE	32
++
++/*
++ * All registers of this block are shared between pins, so every
++ * read-modify-write takes the same lock.
++ */
++struct anyka_pinctrl {
++	struct device *dev;
++	void __iomem *base;
++	raw_spinlock_t lock;
++	struct pinctrl_dev *pctldev;
++	struct pinctrl_desc desc;
++	struct gpio_chip gc;
++};
 +
 +struct anyka_pmx_reg {
 +	u32 offset;
@@ -192,13 +128,26 @@ index 000000000..3a52304b3
 +	unsigned int ngroups;
 +};
 +
-+struct anyka_pinctrl {
-+	struct device *dev;
-+	struct regmap *syscon;
-+	struct pinctrl_dev *pctldev;
-+	struct pinctrl_desc desc;
-+	struct mutex lock;
++/* The SHAREPIN field that switches a range of pins to GPIO */
++struct anyka_gpio_mux {
++	u8 start;
++	u8 end;
++	u8 reg;
++	u32 mask;
++	u32 value;
 +};
++
++static void anyka_pinctrl_rmw(struct anyka_pinctrl *pc, unsigned int reg,
++			      u32 mask, u32 val)
++{
++	unsigned long flags;
++	u32 v;
++
++	raw_spin_lock_irqsave(&pc->lock, flags);
++	v = readl_relaxed(pc->base + reg);
++	writel_relaxed((v & ~mask) | val, pc->base + reg);
++	raw_spin_unlock_irqrestore(&pc->lock, flags);
++}
 +
 +static const struct pinctrl_pin_desc anyka_pins[] = {
 +	PINCTRL_PIN(0, "gpio0"), PINCTRL_PIN(1, "gpio1"),
@@ -262,32 +211,24 @@ index 000000000..3a52304b3
 +	PINCTRL_PIN(116, "gpio116"),
 +};
 +
-+static const unsigned int lcd_pins[] = {
-+	61, 62, 63, 64, 65, 66, 67, 68, 71,
-+};
-+static const unsigned int nand_pins[] = { 30, 31, 32, 33, 34, 35, 36, 37 };
-+static const unsigned int sdmmc1_pins[] = { 30, 31, 32, 33, 34, 35, 36, 37 };
-+static const unsigned int sdmmc2_pins[] = { 72, 73, 74, 75 };
++static const unsigned int pwm1_pins[] = { 9 };
++static const unsigned int uart1_pins[] = { 14, 15 };
 +static const unsigned int sdio_pins[] = { 24, 25, 26, 27, 28, 29 };
++static const unsigned int sdmmc1_pins[] = { 30, 31, 32, 33, 34, 35, 36, 37 };
++static const unsigned int lcd_pins[] = { 61, 62, 63, 64, 65, 66, 67, 68 };
++static const unsigned int sdmmc2_pins[] = { 72, 73, 74, 75 };
 +static const unsigned int spi1_pins[] = { 76, 77, 78, 79 };
 +
-+static const struct anyka_pmx_reg lcd_regs[] = {
-+	{ ANYKA_SHAREPIN_CON1, GENMASK(28, 25), BIT(28) | GENMASK(26, 25) },
++static const struct anyka_pmx_reg pwm1_regs[] = {
++	{ ANYKA_SHAREPIN_CON1, BIT(4), BIT(4) },
 +};
 +
-+static const struct anyka_pmx_reg nand_regs[] = {
-+	{ ANYKA_SHAREPIN_CON1, GENMASK(19, 16) | BIT(22),
-+	  GENMASK(19, 16) | BIT(22) },
-+	{ ANYKA_SHAREPIN_CON2, GENMASK(4, 3), BIT(3) },
++static const struct anyka_pmx_reg uart1_regs[] = {
++	{ ANYKA_SHAREPIN_CON1, BIT(9), BIT(9) },
 +};
 +
-+static const struct anyka_pmx_reg sdmmc1_regs[] = {
-+	{ ANYKA_SHAREPIN_CON1, GENMASK(18, 16), GENMASK(18, 16) },
-+	{ ANYKA_SHAREPIN_CON2, GENMASK(4, 3), BIT(4) },
-+};
-+
-+static const struct anyka_pmx_reg sdmmc2_regs[] = {
-+	{ ANYKA_SHAREPIN_CON1, BIT(29), BIT(29) },
++static const struct anyka_pmx_reg uart1_gpio_regs[] = {
++	{ ANYKA_SHAREPIN_CON1, BIT(9), 0 },
 +};
 +
 +static const struct anyka_pmx_reg sdio_regs[] = {
@@ -295,72 +236,137 @@ index 000000000..3a52304b3
 +	{ ANYKA_SHAREPIN_CON2, GENMASK(2, 1), BIT(2) },
 +};
 +
-+static const struct anyka_pmx_reg spi1_regs[] = {
-+	{ ANYKA_SHAREPIN_CON1, BIT(30) | GENMASK(2, 1) | BIT(4),
-+	  BIT(30) | BIT(4) },
++static const struct anyka_pmx_reg sdmmc1_regs[] = {
++	{ ANYKA_SHAREPIN_CON1, GENMASK(18, 16), GENMASK(18, 16) },
++	{ ANYKA_SHAREPIN_CON2, GENMASK(4, 3), BIT(4) },
 +};
++
++static const struct anyka_pmx_reg lcd_regs[] = {
++	{ ANYKA_SHAREPIN_CON1, GENMASK(26, 25), GENMASK(26, 25) },
++};
++
++static const struct anyka_pmx_reg sdmmc2_regs[] = {
++	{ ANYKA_SHAREPIN_CON1, BIT(29), BIT(29) },
++	{ ANYKA_SHAREPIN_CON2, GENMASK(6, 5), BIT(6) },
++};
++
++static const struct anyka_pmx_reg spi1_regs[] = {
++	{ ANYKA_SHAREPIN_CON1, BIT(30), BIT(30) },
++};
++
++#define ANYKA_GROUP(_name, _pins, _regs) {				\
++	.name = _name,							\
++	.pins = _pins,							\
++	.npins = ARRAY_SIZE(_pins),					\
++	.regs = _regs,							\
++	.nregs = ARRAY_SIZE(_regs),					\
++}
 +
 +static const struct anyka_pin_group anyka_groups[] = {
-+	{ "lcd", lcd_pins, ARRAY_SIZE(lcd_pins), lcd_regs, ARRAY_SIZE(lcd_regs) },
-+	{ "nand", nand_pins, ARRAY_SIZE(nand_pins), nand_regs, ARRAY_SIZE(nand_regs) },
-+	{ "sdmmc1", sdmmc1_pins, ARRAY_SIZE(sdmmc1_pins), sdmmc1_regs, ARRAY_SIZE(sdmmc1_regs) },
-+	{ "sdmmc2", sdmmc2_pins, ARRAY_SIZE(sdmmc2_pins), sdmmc2_regs, ARRAY_SIZE(sdmmc2_regs) },
-+	{ "sdio", sdio_pins, ARRAY_SIZE(sdio_pins), sdio_regs, ARRAY_SIZE(sdio_regs) },
-+	{ "spi1", spi1_pins, ARRAY_SIZE(spi1_pins), spi1_regs, ARRAY_SIZE(spi1_regs) },
++	ANYKA_GROUP("pwm1", pwm1_pins, pwm1_regs),
++	ANYKA_GROUP("uart1", uart1_pins, uart1_regs),
++	ANYKA_GROUP("uart1-gpio", uart1_pins, uart1_gpio_regs),
++	ANYKA_GROUP("sdio", sdio_pins, sdio_regs),
++	ANYKA_GROUP("sdmmc1", sdmmc1_pins, sdmmc1_regs),
++	ANYKA_GROUP("lcd", lcd_pins, lcd_regs),
++	ANYKA_GROUP("sdmmc2", sdmmc2_pins, sdmmc2_regs),
++	ANYKA_GROUP("spi1", spi1_pins, spi1_regs),
 +};
 +
-+static const char * const lcd_groups[] = { "lcd" };
-+static const char * const nand_groups[] = { "nand" };
-+static const char * const sdmmc_groups[] = { "sdmmc1", "sdmmc2" };
++static const char * const pwm1_groups[] = { "pwm1" };
++static const char * const uart1_groups[] = { "uart1" };
++static const char * const gpio_groups[] = { "uart1-gpio" };
 +static const char * const sdio_groups[] = { "sdio" };
++static const char * const sdmmc_groups[] = { "sdmmc1", "sdmmc2" };
++static const char * const lcd_groups[] = { "lcd" };
 +static const char * const spi1_groups[] = { "spi1" };
 +
++#define ANYKA_FUNC(_name, _groups) {					\
++	.name = _name,							\
++	.groups = _groups,						\
++	.ngroups = ARRAY_SIZE(_groups),					\
++}
++
 +static const struct anyka_pmx_func anyka_functions[] = {
-+	{ "lcd", lcd_groups, ARRAY_SIZE(lcd_groups) },
-+	{ "nand", nand_groups, ARRAY_SIZE(nand_groups) },
-+	{ "sdmmc", sdmmc_groups, ARRAY_SIZE(sdmmc_groups) },
-+	{ "sdio", sdio_groups, ARRAY_SIZE(sdio_groups) },
-+	{ "spi1", spi1_groups, ARRAY_SIZE(spi1_groups) },
++	ANYKA_FUNC("pwm1", pwm1_groups),
++	ANYKA_FUNC("uart1", uart1_groups),
++	ANYKA_FUNC("gpio", gpio_groups),
++	ANYKA_FUNC("sdio", sdio_groups),
++	ANYKA_FUNC("sdmmc", sdmmc_groups),
++	ANYKA_FUNC("lcd", lcd_groups),
++	ANYKA_FUNC("spi1", spi1_groups),
 +};
 +
-+static int anyka_pinctrl_set_mux(struct pinctrl_dev *pctldev,
-+				 unsigned int func_selector,
-+				 unsigned int group_selector)
++#define CON1_GPIO(_start, _end, _bit) \
++	{ _start, _end, ANYKA_SHAREPIN_CON1, BIT(_bit), 0 }
++#define CON2_GPIO(_start, _end, _mask, _value) \
++	{ _start, _end, ANYKA_SHAREPIN_CON2, _mask, _value }
++
++static const struct anyka_gpio_mux anyka_gpio_muxes[] = {
++	CON1_GPIO(0, 3, 0), CON1_GPIO(4, 4, 1), CON1_GPIO(5, 7, 2),
++	CON1_GPIO(8, 8, 3), CON1_GPIO(9, 9, 4), CON1_GPIO(10, 10, 5),
++	CON1_GPIO(11, 11, 6), CON1_GPIO(12, 12, 7), CON1_GPIO(13, 13, 8),
++	CON1_GPIO(14, 15, 9), CON1_GPIO(18, 19, 11), CON1_GPIO(22, 23, 13),
++	CON1_GPIO(24, 25, 14), CON1_GPIO(26, 27, 15), CON1_GPIO(30, 30, 16),
++	CON1_GPIO(31, 33, 17), CON1_GPIO(34, 37, 18), CON1_GPIO(38, 38, 19),
++	CON1_GPIO(41, 41, 22), CON1_GPIO(47, 58, 24), CON1_GPIO(61, 61, 26),
++	CON1_GPIO(62, 68, 25), CON1_GPIO(69, 70, 27), CON1_GPIO(71, 71, 28),
++	CON1_GPIO(72, 75, 29), CON1_GPIO(76, 79, 30), CON1_GPIO(80, 83, 31),
++	CON2_GPIO(16, 16, BIT(14), BIT(14)), CON2_GPIO(17, 17, BIT(15), BIT(15)),
++	CON2_GPIO(20, 20, BIT(16), BIT(16)), CON2_GPIO(21, 21, BIT(17), BIT(17)),
++	CON2_GPIO(28, 29, GENMASK(2, 1), 0), CON2_GPIO(84, 89, BIT(8), 0),
++	CON2_GPIO(90, 90, BIT(9), 0), CON2_GPIO(91, 91, BIT(10), 0),
++};
++
++static int anyka_pmx_gpio_request_enable(struct pinctrl_dev *pctldev,
++					 struct pinctrl_gpio_range *range,
++					 unsigned int pin)
 +{
-+	struct anyka_pinctrl *ap = pinctrl_dev_get_drvdata(pctldev);
++	struct anyka_pinctrl *pc = pinctrl_dev_get_drvdata(pctldev);
++	unsigned int i;
++
++	for (i = 0; i < ARRAY_SIZE(anyka_gpio_muxes); i++) {
++		const struct anyka_gpio_mux *m = &anyka_gpio_muxes[i];
++
++		if (pin >= m->start && pin <= m->end) {
++			anyka_pinctrl_rmw(pc, m->reg, m->mask, m->value);
++			break;
++		}
++	}
++
++	return 0;
++}
++
++static int anyka_pmx_set_mux(struct pinctrl_dev *pctldev,
++			     unsigned int func_selector,
++			     unsigned int group_selector)
++{
++	struct anyka_pinctrl *pc = pinctrl_dev_get_drvdata(pctldev);
 +	const struct anyka_pin_group *group;
 +	struct group_desc *desc;
 +	unsigned int i;
-+	int ret = 0;
 +
 +	desc = pinctrl_generic_get_group(pctldev, group_selector);
 +	if (!desc)
 +		return -EINVAL;
 +
 +	group = desc->data;
++	for (i = 0; i < group->nregs; i++)
++		anyka_pinctrl_rmw(pc, group->regs[i].offset,
++				  group->regs[i].mask, group->regs[i].value);
 +
-+	mutex_lock(&ap->lock);
-+	for (i = 0; i < group->nregs; i++) {
-+		const struct anyka_pmx_reg *reg = &group->regs[i];
-+
-+		ret = regmap_update_bits(ap->syscon, reg->offset,
-+					 reg->mask, reg->value);
-+		if (ret)
-+			break;
-+	}
-+	mutex_unlock(&ap->lock);
-+
-+	return ret;
++	return 0;
 +}
 +
-+static const struct pinmux_ops anyka_pinmux_ops = {
++static const struct pinmux_ops anyka_pmx_ops = {
 +	.get_functions_count = pinmux_generic_get_function_count,
 +	.get_function_name = pinmux_generic_get_function_name,
 +	.get_function_groups = pinmux_generic_get_function_groups,
-+	.set_mux = anyka_pinctrl_set_mux,
++	.set_mux = anyka_pmx_set_mux,
++	.gpio_request_enable = anyka_pmx_gpio_request_enable,
 +};
 +
-+static const struct pinctrl_ops anyka_pinctrl_ops = {
++static const struct pinctrl_ops anyka_pctl_ops = {
 +	.get_groups_count = pinctrl_generic_get_group_count,
 +	.get_group_name = pinctrl_generic_get_group_name,
 +	.get_group_pins = pinctrl_generic_get_group_pins,
@@ -373,63 +379,68 @@ index 000000000..3a52304b3
 +				   unsigned long *configs,
 +				   unsigned int num_configs)
 +{
-+	struct anyka_pinctrl *ap = pinctrl_dev_get_drvdata(pctldev);
++	struct anyka_pinctrl *pc = pinctrl_dev_get_drvdata(pctldev);
 +	struct group_desc *desc;
-+	enum pin_config_param param;
 +	const char *name;
-+	unsigned int i;
-+	int ret = 0;
++	unsigned int i, arg;
 +
 +	desc = pinctrl_generic_get_group(pctldev, group_selector);
 +	if (!desc)
 +		return -EINVAL;
 +	name = desc->grp.name;
 +
-+	mutex_lock(&ap->lock);
 +	for (i = 0; i < num_configs; i++) {
-+		param = pinconf_to_config_param(configs[i]);
++		arg = pinconf_to_config_argument(configs[i]);
 +
-+		switch (param) {
++		switch (pinconf_to_config_param(configs[i])) {
 +		case PIN_CONFIG_BIAS_DISABLE:
-+			if (!strcmp(name, "spi1"))
-+				ret = regmap_update_bits(ap->syscon,
-+							 ANYKA_PULLDOWN3,
-+							 GENMASK(15, 12),
-+							 GENMASK(15, 12));
-+			else
-+				ret = -EOPNOTSUPP;
++			if (strcmp(name, "spi1"))
++				return -EOPNOTSUPP;
++			anyka_pinctrl_rmw(pc, ANYKA_PULL(2), GENMASK(15, 12),
++					  GENMASK(15, 12));
 +			break;
++
 +		case PIN_CONFIG_BIAS_PULL_UP:
-+			if (!strcmp(name, "sdmmc1") || !strcmp(name, "sdmmc2"))
-+				ret = regmap_update_bits(ap->syscon,
-+							 ANYKA_PULLDOWN2,
-+							 GENMASK(8, 7),
-+							 GENMASK(8, 7));
-+			else if (!strcmp(name, "sdio")) {
++			if (!strcmp(name, "sdmmc1") || !strcmp(name, "sdmmc2")) {
++				/* Both groups share MCI0 CMD/CLK pull bits (GPIO 39..40). */
++				anyka_pinctrl_rmw(pc, ANYKA_PULL(1),
++						  GENMASK(8, 7), GENMASK(8, 7));
++			} else if (!strcmp(name, "sdio")) {
 +				/* CMD and CLK use the opposite pull polarity. */
-+				ret = regmap_update_bits(ap->syscon,
-+							 ANYKA_PULLDOWN1,
-+							 GENMASK(29, 24),
-+							 GENMASK(27, 24));
-+				if (!ret)
-+					ret = regmap_update_bits(ap->syscon,
-+								 ANYKA_IOCTRL1,
-+								 GENMASK(25, 22),
-+								 GENMASK(25, 22));
-+			} else
-+				ret = -EOPNOTSUPP;
++				anyka_pinctrl_rmw(pc, ANYKA_PULL(0),
++						  GENMASK(29, 24),
++						  GENMASK(27, 24));
++				anyka_pinctrl_rmw(pc, ANYKA_IOCTRL1,
++						  GENMASK(25, 22),
++						  GENMASK(25, 22));
++			} else {
++				return -EOPNOTSUPP;
++			}
 +			break;
++
++		case PIN_CONFIG_INPUT_ENABLE:
++			if (strcmp(name, "sdio"))
++				return -EOPNOTSUPP;
++			anyka_pinctrl_rmw(pc, ANYKA_IOCTRL1,
++					  BIT(26) | GENMASK(13, 10),
++					  arg ? BIT(26) | GENMASK(13, 10) : 0);
++			break;
++
++		case PIN_CONFIG_DRIVE_STRENGTH:
++			if (strcmp(name, "sdio"))
++				return -EOPNOTSUPP;
++			if (arg != 4 && arg != 8)
++				return -EINVAL;
++			anyka_pinctrl_rmw(pc, ANYKA_IOCTRL1, BIT(1),
++					  arg == 8 ? BIT(1) : 0);
++			break;
++
 +		default:
-+			ret = -EOPNOTSUPP;
-+			break;
++			return -EOPNOTSUPP;
 +		}
-+
-+		if (ret)
-+			break;
 +	}
-+	mutex_unlock(&ap->lock);
 +
-+	return ret;
++	return 0;
 +}
 +
 +static const struct pinconf_ops anyka_pinconf_ops = {
@@ -437,42 +448,301 @@ index 000000000..3a52304b3
 +	.is_generic = true,
 +};
 +
++static unsigned int anyka_gpio_group(unsigned int offset)
++{
++	return offset / ANYKA_GROUP_SIZE;
++}
++
++static u32 anyka_gpio_read_in(struct anyka_pinctrl *pc, unsigned int group)
++{
++	u32 val = readl_relaxed(pc->base + ANYKA_GPIO_IN(group));
++
++	/* Bit n of the last input register is GPIO 96 + n + 3. */
++	if (group == 3)
++		val <<= 3;
++
++	return val;
++}
++
++static int anyka_gpio_get_direction(struct gpio_chip *gc, unsigned int offset)
++{
++	struct anyka_pinctrl *pc = gpiochip_get_data(gc);
++	u32 dir = readl_relaxed(pc->base + ANYKA_GPIO_DIR(anyka_gpio_group(offset)));
++
++	return dir & BIT(offset % ANYKA_GROUP_SIZE) ? GPIO_LINE_DIRECTION_IN :
++						       GPIO_LINE_DIRECTION_OUT;
++}
++
++static int anyka_gpio_get(struct gpio_chip *gc, unsigned int offset)
++{
++	struct anyka_pinctrl *pc = gpiochip_get_data(gc);
++	unsigned int group = anyka_gpio_group(offset);
++	u32 val;
++
++	if (anyka_gpio_get_direction(gc, offset) == GPIO_LINE_DIRECTION_IN)
++		val = anyka_gpio_read_in(pc, group);
++	else
++		val = readl_relaxed(pc->base + ANYKA_GPIO_OUT(group));
++
++	return !!(val & BIT(offset % ANYKA_GROUP_SIZE));
++}
++
++static int anyka_gpio_get_multiple(struct gpio_chip *gc, unsigned long *mask,
++				   unsigned long *bits)
++{
++	struct anyka_pinctrl *pc = gpiochip_get_data(gc);
++	unsigned int group;
++
++	for (group = 0; group * ANYKA_GROUP_SIZE < gc->ngpio; group++) {
++		unsigned int offset = group * ANYKA_GROUP_SIZE;
++		u32 m, dir, val;
++
++		m = bitmap_read(mask, offset, ANYKA_GROUP_SIZE);
++		if (!m)
++			continue;
++
++		dir = readl_relaxed(pc->base + ANYKA_GPIO_DIR(group));
++		val = (anyka_gpio_read_in(pc, group) & dir) |
++		      (readl_relaxed(pc->base + ANYKA_GPIO_OUT(group)) & ~dir);
++
++		bitmap_write(bits, val & m, offset, ANYKA_GROUP_SIZE);
++	}
++
++	return 0;
++}
++
++static int anyka_gpio_set(struct gpio_chip *gc, unsigned int offset, int value)
++{
++	struct anyka_pinctrl *pc = gpiochip_get_data(gc);
++	u32 bit = BIT(offset % ANYKA_GROUP_SIZE);
++
++	anyka_pinctrl_rmw(pc, ANYKA_GPIO_OUT(anyka_gpio_group(offset)), bit,
++			  value ? bit : 0);
++
++	return 0;
++}
++
++static int anyka_gpio_set_multiple(struct gpio_chip *gc, unsigned long *mask,
++				   unsigned long *bits)
++{
++	struct anyka_pinctrl *pc = gpiochip_get_data(gc);
++	unsigned int group;
++
++	for (group = 0; group * ANYKA_GROUP_SIZE < gc->ngpio; group++) {
++		unsigned int offset = group * ANYKA_GROUP_SIZE;
++		u32 m = bitmap_read(mask, offset, ANYKA_GROUP_SIZE);
++
++		if (m)
++			anyka_pinctrl_rmw(pc, ANYKA_GPIO_OUT(group), m,
++					  bitmap_read(bits, offset,
++						      ANYKA_GROUP_SIZE) & m);
++	}
++
++	return 0;
++}
++
++static int anyka_gpio_direction_input(struct gpio_chip *gc, unsigned int offset)
++{
++	struct anyka_pinctrl *pc = gpiochip_get_data(gc);
++	u32 bit = BIT(offset % ANYKA_GROUP_SIZE);
++
++	anyka_pinctrl_rmw(pc, ANYKA_GPIO_DIR(anyka_gpio_group(offset)), bit, bit);
++
++	return 0;
++}
++
++static int anyka_gpio_direction_output(struct gpio_chip *gc,
++				       unsigned int offset, int value)
++{
++	struct anyka_pinctrl *pc = gpiochip_get_data(gc);
++	unsigned int group = anyka_gpio_group(offset);
++	u32 bit = BIT(offset % ANYKA_GROUP_SIZE);
++	unsigned long flags;
++	u32 v;
++
++	raw_spin_lock_irqsave(&pc->lock, flags);
++	v = readl_relaxed(pc->base + ANYKA_GPIO_OUT(group));
++	writel_relaxed(value ? v | bit : v & ~bit, pc->base + ANYKA_GPIO_OUT(group));
++	v = readl_relaxed(pc->base + ANYKA_GPIO_DIR(group));
++	writel_relaxed(v & ~bit, pc->base + ANYKA_GPIO_DIR(group));
++	raw_spin_unlock_irqrestore(&pc->lock, flags);
++
++	return 0;
++}
++
++static int anyka_gpio_add_pin_ranges(struct gpio_chip *gc)
++{
++	struct anyka_pinctrl *pc = gpiochip_get_data(gc);
++
++	return gpiochip_add_pin_range(gc, dev_name(pc->dev), 0, 0, gc->ngpio);
++}
++
++static void anyka_gpio_irq_mask(struct irq_data *d)
++{
++	struct gpio_chip *gc = irq_data_get_irq_chip_data(d);
++	struct anyka_pinctrl *pc = gpiochip_get_data(gc);
++	irq_hw_number_t hwirq = irqd_to_hwirq(d);
++
++	anyka_pinctrl_rmw(pc, ANYKA_GPIO_INT_EN(anyka_gpio_group(hwirq)),
++			  BIT(hwirq % ANYKA_GROUP_SIZE), 0);
++	gpiochip_disable_irq(gc, hwirq);
++}
++
++static void anyka_gpio_irq_unmask(struct irq_data *d)
++{
++	struct gpio_chip *gc = irq_data_get_irq_chip_data(d);
++	struct anyka_pinctrl *pc = gpiochip_get_data(gc);
++	irq_hw_number_t hwirq = irqd_to_hwirq(d);
++	u32 bit = BIT(hwirq % ANYKA_GROUP_SIZE);
++
++	gpiochip_enable_irq(gc, hwirq);
++	anyka_pinctrl_rmw(pc, ANYKA_GPIO_INT_EN(anyka_gpio_group(hwirq)),
++			  bit, bit);
++}
++
++/* The controller detects levels only. */
++static int anyka_gpio_irq_set_type(struct irq_data *d, unsigned int type)
++{
++	struct gpio_chip *gc = irq_data_get_irq_chip_data(d);
++	struct anyka_pinctrl *pc = gpiochip_get_data(gc);
++	irq_hw_number_t hwirq = irqd_to_hwirq(d);
++	u32 bit = BIT(hwirq % ANYKA_GROUP_SIZE);
++
++	switch (type & IRQ_TYPE_SENSE_MASK) {
++	case IRQ_TYPE_LEVEL_HIGH:
++	case IRQ_TYPE_LEVEL_LOW:
++		break;
++	case IRQ_TYPE_NONE:
++		return 0;
++	default:
++		return -EINVAL;
++	}
++
++	irq_set_handler_locked(d, handle_level_irq);
++	anyka_pinctrl_rmw(pc, ANYKA_GPIO_INT_POL(anyka_gpio_group(hwirq)), bit,
++			  type & IRQ_TYPE_LEVEL_LOW ? bit : 0);
++
++	return 0;
++}
++
++static void anyka_gpio_irq_handler(struct irq_desc *desc)
++{
++	struct gpio_chip *gc = irq_desc_get_handler_data(desc);
++	struct irq_chip *chip = irq_desc_get_chip(desc);
++	struct anyka_pinctrl *pc = gpiochip_get_data(gc);
++	unsigned int group;
++
++	chained_irq_enter(chip, desc);
++
++	for (group = 0; group * ANYKA_GROUP_SIZE < gc->ngpio; group++) {
++		unsigned long pending;
++		unsigned int bit;
++
++		pending = readl_relaxed(pc->base + ANYKA_GPIO_INT_EN(group));
++		if (!pending)
++			continue;
++
++		/* INT_POL ^ IN is 1 for an active line. */
++		pending &= readl_relaxed(pc->base + ANYKA_GPIO_INT_POL(group)) ^
++			   anyka_gpio_read_in(pc, group);
++
++		for_each_set_bit(bit, &pending, ANYKA_GROUP_SIZE)
++			generic_handle_domain_irq(gc->irq.domain,
++						  group * ANYKA_GROUP_SIZE + bit);
++	}
++
++	chained_irq_exit(chip, desc);
++}
++
++static const struct irq_chip anyka_gpio_irq_chip = {
++	.name = "anyka-gpio",
++	.irq_mask = anyka_gpio_irq_mask,
++	.irq_unmask = anyka_gpio_irq_unmask,
++	.irq_set_type = anyka_gpio_irq_set_type,
++	.flags = IRQCHIP_IMMUTABLE | IRQCHIP_SET_TYPE_MASKED,
++	GPIOCHIP_IRQ_RESOURCE_HELPERS,
++};
++
++static int anyka_gpio_init(struct anyka_pinctrl *pc)
++{
++	struct device *dev = pc->dev;
++	struct gpio_chip *gc = &pc->gc;
++	struct gpio_irq_chip *girq = &gc->irq;
++	unsigned int group;
++	int irq;
++
++	gc->label = dev_name(dev);
++	gc->parent = dev;
++	gc->owner = THIS_MODULE;
++	gc->base = -1;
++	gc->ngpio = ANYKA_NPINS;
++	gc->request = gpiochip_generic_request;
++	gc->free = gpiochip_generic_free;
++	gc->get_direction = anyka_gpio_get_direction;
++	gc->direction_input = anyka_gpio_direction_input;
++	gc->direction_output = anyka_gpio_direction_output;
++	gc->get = anyka_gpio_get;
++	gc->get_multiple = anyka_gpio_get_multiple;
++	gc->set = anyka_gpio_set;
++	gc->set_multiple = anyka_gpio_set_multiple;
++	gc->add_pin_ranges = anyka_gpio_add_pin_ranges;
++
++	irq = platform_get_irq(to_platform_device(dev), 0);
++	if (irq < 0)
++		return irq;
++
++	/* Mask the interrupts that the boot loader left enabled. */
++	for (group = 0; group * ANYKA_GROUP_SIZE < gc->ngpio; group++)
++		writel_relaxed(0, pc->base + ANYKA_GPIO_INT_EN(group));
++
++	gpio_irq_chip_set_chip(girq, &anyka_gpio_irq_chip);
++	girq->handler = handle_bad_irq;
++	girq->default_type = IRQ_TYPE_NONE;
++	girq->parent_handler = anyka_gpio_irq_handler;
++	girq->num_parents = 1;
++	girq->parents = devm_kcalloc(dev, 1, sizeof(*girq->parents),
++				     GFP_KERNEL);
++	if (!girq->parents)
++		return -ENOMEM;
++	girq->parents[0] = irq;
++
++	return devm_gpiochip_add_data(dev, gc, pc);
++}
++
 +static int anyka_pinctrl_probe(struct platform_device *pdev)
 +{
-+	struct anyka_pinctrl *ap;
++	struct device *dev = &pdev->dev;
++	struct anyka_pinctrl *pc;
 +	unsigned int i;
 +	int ret;
 +
-+	ap = devm_kzalloc(&pdev->dev, sizeof(*ap), GFP_KERNEL);
-+	if (!ap)
++	pc = devm_kzalloc(dev, sizeof(*pc), GFP_KERNEL);
++	if (!pc)
 +		return -ENOMEM;
 +
-+	ap->dev = &pdev->dev;
-+	mutex_init(&ap->lock);
++	pc->dev = dev;
++	raw_spin_lock_init(&pc->lock);
 +
-+	ap->syscon = syscon_regmap_lookup_by_phandle(pdev->dev.of_node,
-+						     "syscon");
-+	if (IS_ERR(ap->syscon))
-+		return dev_err_probe(&pdev->dev, PTR_ERR(ap->syscon),
-+				     "failed to get syscon\n");
++	pc->base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(pc->base))
++		return PTR_ERR(pc->base);
 +
-+	ap->desc.name = "anyka-pinctrl";
-+	ap->desc.owner = THIS_MODULE;
-+	ap->desc.pins = anyka_pins;
-+	ap->desc.npins = ARRAY_SIZE(anyka_pins);
-+	ap->desc.pctlops = &anyka_pinctrl_ops;
-+	ap->desc.pmxops = &anyka_pinmux_ops;
-+	ap->desc.confops = &anyka_pinconf_ops;
++	pc->desc.name = dev_name(dev);
++	pc->desc.owner = THIS_MODULE;
++	pc->desc.pins = anyka_pins;
++	pc->desc.npins = ARRAY_SIZE(anyka_pins);
++	pc->desc.pctlops = &anyka_pctl_ops;
++	pc->desc.pmxops = &anyka_pmx_ops;
++	pc->desc.confops = &anyka_pinconf_ops;
 +
-+	ap->pctldev = devm_pinctrl_register(&pdev->dev, &ap->desc, ap);
-+	if (IS_ERR(ap->pctldev))
-+		return dev_err_probe(&pdev->dev, PTR_ERR(ap->pctldev),
-+				     "failed to register pinctrl\n");
++	ret = devm_pinctrl_register_and_init(dev, &pc->desc, pc, &pc->pctldev);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to register pinctrl\n");
 +
 +	for (i = 0; i < ARRAY_SIZE(anyka_groups); i++) {
 +		const struct anyka_pin_group *group = &anyka_groups[i];
 +
-+		ret = pinctrl_generic_add_group(ap->pctldev, group->name,
++		ret = pinctrl_generic_add_group(pc->pctldev, group->name,
 +						group->pins, group->npins,
 +						(void *)group);
 +		if (ret < 0)
@@ -482,16 +752,18 @@ index 000000000..3a52304b3
 +	for (i = 0; i < ARRAY_SIZE(anyka_functions); i++) {
 +		const struct anyka_pmx_func *func = &anyka_functions[i];
 +
-+		ret = pinmux_generic_add_function(ap->pctldev, func->name,
++		ret = pinmux_generic_add_function(pc->pctldev, func->name,
 +						  func->groups, func->ngroups,
 +						  NULL);
 +		if (ret < 0)
 +			return ret;
 +	}
 +
-+	dev_info(&pdev->dev, "registered %u pins\n", ANYKA_PINCTRL_PINS);
++	ret = pinctrl_enable(pc->pctldev);
++	if (ret)
++		return ret;
 +
-+	return 0;
++	return anyka_gpio_init(pc);
 +}
 +
 +static const struct of_device_id anyka_pinctrl_of_match[] = {
@@ -509,116 +781,5 @@ index 000000000..3a52304b3
 +};
 +module_platform_driver(anyka_pinctrl_driver);
 +
-+MODULE_DESCRIPTION("Anyka AK78/AK88/AK98 pin controller");
++MODULE_DESCRIPTION("Anyka AK7802 pin and GPIO controller driver");
 +MODULE_LICENSE("GPL");
-diff --git a/drivers/spi/spi-ak88.c b/drivers/spi/spi-ak88.c
-index 5fb454ba6..8c0dd1b87 100644
---- a/drivers/spi/spi-ak88.c
-+++ b/drivers/spi/spi-ak88.c
-@@ -50,9 +50,6 @@
- #define AK88_SHAREPIN_CON1		0x78
- #define AK88_SHAREPIN_SPI_CLK		BIT(30)
- #define AK88_SHAREPIN_SPI_DATA		GENMASK(2, 1)
--#define AK88_SHAREPIN_WLED_PWM		BIT(4)
--#define AK88_PPU_PPD3			0xa4
--#define AK88_SPI0_GPIO_MASK		GENMASK(15, 12)
- 
- #define AK88_DEFAULT_INPUT_CLOCK_HZ	248000000
- #define AK88_SPICON_CLKDIV_MASK		(0x7f << 8)
-@@ -85,35 +82,6 @@ static int ak88_spi_enable_clock(struct ak88_spi *hw)
- 				  AK88_CLOCK_CTRL_SPI, 0);
- }
- 
--static int ak88_spi_config_pins(struct ak88_spi *hw)
--{
--	u32 mask = AK88_SHAREPIN_SPI_CLK | AK88_SHAREPIN_SPI_DATA |
--		   AK88_SHAREPIN_WLED_PWM;
--	int ret;
--
--	/*
--	 * AK7802 routes this controller with bit30 set, bit4 set, and bits 1:2
--	 * cleared in SHAREPIN_CON1. GPIO chip-select muxing is handled by the
--	 * GPIO driver when the CS descriptor is requested.
--	 */
--	ret = regmap_update_bits(hw->sysctrl, AK88_SHAREPIN_CON1,
--				 mask,
--				 AK88_SHAREPIN_SPI_CLK | AK88_SHAREPIN_WLED_PWM);
--	if (ret)
--		return ret;
--
--	/*
--	 * Datasheet default keeps pull-up/down enabled; disable it for SPI pins
--	 * so DIN is not biased low when the peripheral drives MISO.
--	 */
--	ret = regmap_update_bits(hw->sysctrl, AK88_PPU_PPD3,
--				 AK88_SPI0_GPIO_MASK, AK88_SPI0_GPIO_MASK);
--	if (ret)
--		return ret;
--
--	return 0;
--}
--
- static void ak88_spi_set_speed(struct ak88_spi *hw, u32 speed_hz)
- {
- 	u32 ctrl;
-@@ -396,7 +364,6 @@ static int ak88_spi_probe(struct platform_device *pdev)
- {
- 	struct spi_controller *ctlr;
- 	struct ak88_spi *hw;
--	bool keep_preinit_state;
- 	u32 sharepin;
- 	int ret;
- 
-@@ -419,24 +386,11 @@ static int ak88_spi_probe(struct platform_device *pdev)
- 	device_property_read_u32(&pdev->dev, "anyka,input-clock-hz",
- 				 &hw->input_clock_hz);
- 
--	keep_preinit_state = device_property_read_bool(&pdev->dev,
--						       "anyka,keep-preinit-state");
--
- 	ret = ak88_spi_enable_clock(hw);
- 	if (ret)
- 		return dev_err_probe(&pdev->dev, ret,
- 				     "failed to enable SPI clock\n");
- 
--	if (!keep_preinit_state) {
--		ret = ak88_spi_config_pins(hw);
--		if (ret)
--			return dev_err_probe(&pdev->dev, ret,
--					     "failed to configure SPI pins\n");
--	} else {
--		dev_info(&pdev->dev,
--			 "keeping preinit pin state (HaRET/bootloader configured)\n");
--	}
--
- 	ret = regmap_read(hw->sysctrl, AK88_SHAREPIN_CON1, &sharepin);
- 	if (!ret)
- 		dev_info(&pdev->dev,
-diff --git a/drivers/video/fbdev/anyka-lcdfb.c b/drivers/video/fbdev/anyka-lcdfb.c
-index 6a58aad86..b123f4a6d 100644
---- a/drivers/video/fbdev/anyka-lcdfb.c
-+++ b/drivers/video/fbdev/anyka-lcdfb.c
-@@ -70,8 +70,6 @@
- 
- #define SYSCTRL_CLOCK_GATE	0x00c
- #define SYSCTRL_PWM		0x02c
--#define SYSCTRL_SHAREPIN0	0x074
--#define SYSCTRL_SHAREPIN1	0x078
- #define SYSCTRL_LCD_CLK_EN_N	BIT(3)
- #define SYSCTRL_LCD_RESET	BIT(19)
- 
-@@ -405,14 +403,6 @@ static int anyka_lcdfb_init_sysctrl(struct anyka_lcdfb_par *par)
- 	u32 clk_gate;
- 	int ret;
- 
--	ret = regmap_write(par->sysctrl, SYSCTRL_SHAREPIN0, 0x00000008);
--	if (ret)
--		return ret;
--
--	ret = regmap_write(par->sysctrl, SYSCTRL_SHAREPIN1, 0x564f0010);
--	if (ret)
--		return ret;
--
- 	ret = regmap_read(par->sysctrl, SYSCTRL_CLOCK_GATE, &clk_gate);
- 	if (ret)
- 		return ret;

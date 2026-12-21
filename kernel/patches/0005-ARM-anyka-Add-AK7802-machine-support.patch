@@ -1,0 +1,159 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: CatMe0w <CatMe0w@live.cn>
+Date: Wed, 15 Apr 2026 00:28:23 +0800
+Subject: [PATCH] ARM: anyka: Add AK7802 machine support
+
+---
+ arch/arm/Kconfig              |  2 ++
+ arch/arm/Makefile             |  1 +
+ arch/arm/mach-anyka/Kconfig   | 16 +++++++++++++
+ arch/arm/mach-anyka/Makefile  |  2 ++
+ arch/arm/mach-anyka/anyka.c   | 29 ++++++++++++++++++++++
+ arch/arm/mach-anyka/restart.S | 45 +++++++++++++++++++++++++++++++++++
+ 6 files changed, 95 insertions(+)
+ create mode 100644 arch/arm/mach-anyka/Kconfig
+ create mode 100644 arch/arm/mach-anyka/Makefile
+ create mode 100644 arch/arm/mach-anyka/anyka.c
+ create mode 100644 arch/arm/mach-anyka/restart.S
+
+diff --git a/arch/arm/Kconfig b/arch/arm/Kconfig
+index ffbc7f386..f6b545251 100644
+--- a/arch/arm/Kconfig
++++ b/arch/arm/Kconfig
+@@ -365,6 +365,8 @@ source "arch/arm/mach-actions/Kconfig"
+ 
+ source "arch/arm/mach-alpine/Kconfig"
+ 
++source "arch/arm/mach-anyka/Kconfig"
++
+ source "arch/arm/mach-artpec/Kconfig"
+ 
+ source "arch/arm/mach-aspeed/Kconfig"
+diff --git a/arch/arm/Makefile b/arch/arm/Makefile
+index 573813ef5..f915e6a3b 100644
+--- a/arch/arm/Makefile
++++ b/arch/arm/Makefile
+@@ -174,6 +174,7 @@ textofs-$(CONFIG_ARCH_AXXIA) := 0x00308000
+ # by CONFIG_* macro name.
+ machine-$(CONFIG_ARCH_ACTIONS)		+= actions
+ machine-$(CONFIG_ARCH_ALPINE)		+= alpine
++machine-$(CONFIG_ARCH_ANYKA)		+= anyka
+ machine-$(CONFIG_ARCH_ARTPEC)		+= artpec
+ machine-$(CONFIG_ARCH_ASPEED)           += aspeed
+ machine-$(CONFIG_ARCH_AT91)		+= at91
+diff --git a/arch/arm/mach-anyka/Kconfig b/arch/arm/mach-anyka/Kconfig
+new file mode 100644
+index 000000000..d5329fc97
+--- /dev/null
++++ b/arch/arm/mach-anyka/Kconfig
+@@ -0,0 +1,16 @@
++# SPDX-License-Identifier: GPL-2.0-only
++
++menuconfig ARCH_ANYKA
++	bool "Anyka AK7802 SoC support"
++	depends on ARCH_MULTI_V5
++	depends on CPU_LITTLE_ENDIAN
++	select COMMON_CLK_ANYKA
++	select CPU_ARM926T
++	select PINCTRL
++	select PINCTRL_ANYKA
++	select SPI
++	help
++	  Support for the Anyka AK7802, an ARM926EJ-S SoC.
++
++	  This enables a DT-only machine entry together with the Anyka
++	  interrupt controller and timer drivers.
+diff --git a/arch/arm/mach-anyka/Makefile b/arch/arm/mach-anyka/Makefile
+new file mode 100644
+index 000000000..e6766a7db
+--- /dev/null
++++ b/arch/arm/mach-anyka/Makefile
+@@ -0,0 +1,2 @@
++# SPDX-License-Identifier: GPL-2.0-only
++obj-$(CONFIG_ARCH_ANYKA) += anyka.o restart.o
+diff --git a/arch/arm/mach-anyka/anyka.c b/arch/arm/mach-anyka/anyka.c
+new file mode 100644
+index 000000000..a56b1317f
+--- /dev/null
++++ b/arch/arm/mach-anyka/anyka.c
+@@ -0,0 +1,29 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Support for Anyka ARM926 SoCs
++ *
++ * Copyright (C) 2026 CatMe0w
++ */
++
++#include <linux/reboot.h>
++
++#include <asm/mach/arch.h>
++#include <asm/memory.h>
++#include <asm/system_misc.h>
++
++void anyka_reset(void);
++
++static void anyka_restart(enum reboot_mode mode, const char *cmd)
++{
++	soft_restart(virt_to_idmap(anyka_reset));
++}
++
++static const char *const anyka_dt_compat[] __initconst = {
++	"anyka,ak7802",
++	NULL,
++};
++
++DT_MACHINE_START(ANYKA_DT, "Anyka SoC (Flattened Device Tree)")
++	.dt_compat = anyka_dt_compat,
++	.restart = anyka_restart,
++MACHINE_END
+diff --git a/arch/arm/mach-anyka/restart.S b/arch/arm/mach-anyka/restart.S
+new file mode 100644
+index 000000000..b09dd1803
+--- /dev/null
++++ b/arch/arm/mach-anyka/restart.S
+@@ -0,0 +1,45 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * Warm restart for Anyka ARM926 SoCs
++ *
++ * Copyright (C) 2026 CatMe0w
++ */
++
++#include <linux/linkage.h>
++
++#define SYSCTRL			0x08000000
++#define SYSCTRL_CLK_RST		0x0c
++#define SYSCTRL_INT_MASK_IRQ	0x34
++#define SYSCTRL_INT_MASK_FIQ	0x38
++#define SYSCTRL_MULFUN_CON1	0x58
++#define MULFUN_CON1_USB_SEL	0x7
++
++#define USB			0x70000000
++#define USB_INTRTX1E		0x06
++#define USB_INTRRX1E		0x08
++#define USB_INTRUSBE		0x0b
++
++#define BOOTROM_NORMAL_BOOT	0x0000005c
++
++	.pushsection	.idmap.text, "ax"
++	.align	5
++SYM_FUNC_START(anyka_reset)
++	mov	r0, #SYSCTRL
++	mov	r1, #0
++	/* The bootrom and this code need module clocks that Linux gated. */
++	str	r1, [r0, #SYSCTRL_CLK_RST]
++	str	r1, [r0, #SYSCTRL_INT_MASK_IRQ]
++	str	r1, [r0, #SYSCTRL_INT_MASK_FIQ]
++
++	mov	r2, #USB
++	strb	r1, [r2, #USB_INTRTX1E]
++	strb	r1, [r2, #USB_INTRRX1E]
++	strb	r1, [r2, #USB_INTRUSBE]
++
++	ldr	r3, [r0, #SYSCTRL_MULFUN_CON1]
++	bic	r3, r3, #MULFUN_CON1_USB_SEL
++	str	r3, [r0, #SYSCTRL_MULFUN_CON1]
++
++	mov	pc, #BOOTROM_NORMAL_BOOT
++SYM_FUNC_END(anyka_reset)
++	.popsection

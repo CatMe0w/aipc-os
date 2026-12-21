@@ -1,0 +1,452 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: CatMe0w <CatMe0w@live.cn>
+Date: Wed, 15 Apr 2026 00:28:23 +0800
+Subject: [PATCH] ARM: dts: anyka: Add AK7802 and the AIPC netbook
+
+---
+ arch/arm/boot/dts/Makefile                 |   1 +
+ arch/arm/boot/dts/anyka/Makefile           |   3 +
+ arch/arm/boot/dts/anyka/ak7802-netbook.dts | 177 ++++++++++++++++
+ arch/arm/boot/dts/anyka/ak7802.dtsi        | 227 +++++++++++++++++++++
+ 4 files changed, 408 insertions(+)
+ create mode 100644 arch/arm/boot/dts/anyka/Makefile
+ create mode 100644 arch/arm/boot/dts/anyka/ak7802-netbook.dts
+ create mode 100644 arch/arm/boot/dts/anyka/ak7802.dtsi
+
+diff --git a/arch/arm/boot/dts/Makefile b/arch/arm/boot/dts/Makefile
+index 28fba538d..baf9c266e 100644
+--- a/arch/arm/boot/dts/Makefile
++++ b/arch/arm/boot/dts/Makefile
+@@ -5,6 +5,7 @@ subdir-y += allwinner
+ subdir-y += alphascale
+ subdir-y += amazon
+ subdir-y += amlogic
++subdir-y += anyka
+ subdir-y += arm
+ subdir-y += aspeed
+ subdir-y += axis
+diff --git a/arch/arm/boot/dts/anyka/Makefile b/arch/arm/boot/dts/anyka/Makefile
+new file mode 100644
+index 000000000..f13fe76ac
+--- /dev/null
++++ b/arch/arm/boot/dts/anyka/Makefile
+@@ -0,0 +1,3 @@
++# SPDX-License-Identifier: GPL-2.0
++dtb-$(CONFIG_ARCH_ANYKA) += \
++	ak7802-netbook.dtb
+diff --git a/arch/arm/boot/dts/anyka/ak7802-netbook.dts b/arch/arm/boot/dts/anyka/ak7802-netbook.dts
+new file mode 100644
+index 000000000..006b263ad
+--- /dev/null
++++ b/arch/arm/boot/dts/anyka/ak7802-netbook.dts
+@@ -0,0 +1,177 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/dts-v1/;
++
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/input/input.h>
++#include <dt-bindings/interrupt-controller/irq.h>
++#include "ak7802.dtsi"
++
++/ {
++	model = "Anyka AK7802 Netbook";
++	compatible = "anyka,ak7802-netbook", "anyka,ak7802";
++
++	aliases {
++		ethernet0 = &enet;
++	};
++
++	memory@30000000 {
++		device_type = "memory";
++		reg = <0x30000000 0x04000000>;
++	};
++
++	wifi_power: regulator-wifi {
++		compatible = "regulator-fixed";
++		regulator-name = "wifi-3v3";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		gpio = <&gpio 10 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		startup-delay-us = <10000>;
++	};
++
++	wifi_pwrseq: wifi-pwrseq {
++		compatible = "mmc-pwrseq-simple";
++		reset-gpios = <&gpio 5 GPIO_ACTIVE_LOW>,
++			      <&gpio 6 GPIO_ACTIVE_LOW>;
++		post-power-on-delay-ms = <10>;
++	};
++
++	battery {
++		compatible = "anyka,ak7802-battery";
++		syscon = <&sysctrl>;
++		ac-gpios = <&gpio 103 GPIO_ACTIVE_HIGH>;
++	};
++
++	poweroff {
++		compatible = "gpio-poweroff";
++		gpios = <&gpio 105 GPIO_ACTIVE_LOW>;
++	};
++
++	gpio-keys {
++		compatible = "gpio-keys-polled";
++		poll-interval = <100>;
++
++		key-power {
++			label = "Power";
++			gpios = <&gpio 3 GPIO_ACTIVE_LOW>;
++			linux,code = <KEY_POWER>;
++		};
++	};
++
++	enet: ethernet {
++		compatible = "davicom,dm9000";
++		interrupt-parent = <&gpio>;
++		/*
++		 * INT idles low: the chip powers up active high and nothing
++		 * reprograms INTCR. The RLAN_INT# net name is misleading.
++		 */
++		interrupts = <56 IRQ_TYPE_LEVEL_HIGH>;
++
++		data-gpios = <&gpio 48 GPIO_ACTIVE_HIGH>,
++			     <&gpio 49 GPIO_ACTIVE_HIGH>,
++			     <&gpio 50 GPIO_ACTIVE_HIGH>,
++			     <&gpio 51 GPIO_ACTIVE_HIGH>,
++			     <&gpio 52 GPIO_ACTIVE_HIGH>,
++			     <&gpio 53 GPIO_ACTIVE_HIGH>,
++			     <&gpio 54 GPIO_ACTIVE_HIGH>,
++			     <&gpio 55 GPIO_ACTIVE_HIGH>;
++		cmd-gpios = <&gpio 47 GPIO_ACTIVE_HIGH>;
++		cs-gpios = <&gpio 102 GPIO_ACTIVE_LOW>;
++		ior-gpios = <&gpio 57 GPIO_ACTIVE_LOW>;
++		iow-gpios = <&gpio 58 GPIO_ACTIVE_LOW>;
++		/* LAN_RST# shares the JTAG TCK pin. */
++		reset-gpios = <&gpio 2 GPIO_ACTIVE_LOW>;
++
++		davicom,no-eeprom;
++	};
++
++	speaker_amp: audio-amplifier {
++		compatible = "simple-audio-amplifier";
++		enable-gpios = <&gpio 69 GPIO_ACTIVE_HIGH>;
++		sound-name-prefix = "Amp";
++	};
++
++	reserved-memory {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		ranges;
++
++		display_reserved: framebuffer@33b00000 {
++			reg = <0x33b00000 0x00177000>;
++			no-map;
++		};
++	};
++};
++
++&lcd0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&lcd_pins>, <&pwm1_pins>;
++	status = "okay";
++	memory-region = <&display_reserved>;
++	anyka,pixel-clock-divider = <2>;
++};
++
++&spi0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&spi1_pins>;
++	cs-gpios = <&gpio 84 GPIO_ACTIVE_LOW>;
++	status = "okay";
++
++	usb@0 {
++		compatible = "wch,ch374";
++		reg = <0>;
++		spi-max-frequency = <18000000>;
++		interrupt-parent = <&gpio>;
++		interrupts = <71 IRQ_TYPE_LEVEL_LOW>;
++		int-gpios = <&gpio 71 GPIO_ACTIVE_LOW>;
++	};
++};
++
++&mmc0 {
++	wp-gpios = <&gpio 7 GPIO_ACTIVE_HIGH>;
++	non-removable;
++	post-power-on-delay-ms = <100>;
++	status = "okay";
++};
++
++&mmc1 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&sdio_pins>;
++	vmmc-supply = <&wifi_power>;
++	mmc-pwrseq = <&wifi_pwrseq>;
++	non-removable;
++	post-power-on-delay-ms = <10>;
++	status = "okay";
++};
++
++&ps2 {
++	pinctrl-names = "default", "gpio";
++	pinctrl-0 = <&uart1_pins>;
++	pinctrl-1 = <&uart1_gpio_pins>;
++	clk-gpios = <&gpio 14 GPIO_ACTIVE_HIGH>;
++	data-gpios = <&gpio 15 GPIO_ACTIVE_HIGH>;
++	status = "okay";
++};
++
++&l2rng {
++	status = "okay";
++};
++
++&usb0 {
++	host-enable-gpios = <&gpio 93 GPIO_ACTIVE_HIGH>;
++	status = "okay";
++};
++
++&dac {
++	anyka,model = "AIPC";
++	anyka,amplifier = <&speaker_amp>;
++	anyka,widgets = "Speaker", "Speakers",
++			"Headphone", "Headphone Jack";
++	anyka,audio-routing = "Amp INL", "HPL",
++			      "Amp INR", "HPR",
++			      "Speakers", "Amp OUTL",
++			      "Speakers", "Amp OUTR",
++			      "Headphone Jack", "HPL",
++			      "Headphone Jack", "HPR";
++	status = "okay";
++};
+diff --git a/arch/arm/boot/dts/anyka/ak7802.dtsi b/arch/arm/boot/dts/anyka/ak7802.dtsi
+new file mode 100644
+index 000000000..c993701e3
+--- /dev/null
++++ b/arch/arm/boot/dts/anyka/ak7802.dtsi
+@@ -0,0 +1,227 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include <dt-bindings/clock/anyka,ak7802-clk.h>
++#include <dt-bindings/interrupt-controller/irq.h>
++#include <dt-bindings/reset/anyka,ak7802-reset.h>
++
++/ {
++	compatible = "anyka,ak7802";
++	#address-cells = <1>;
++	#size-cells = <1>;
++
++	clocks {
++		xin12m: oscillator-12m {
++			compatible = "fixed-clock";
++			#clock-cells = <0>;
++			clock-frequency = <12000000>;
++		};
++	};
++
++	sysctrl: system-controller@8000000 {
++		compatible = "anyka,ak7802-sysctrl", "syscon";
++		reg = <0x8000000 0x1000>;
++	};
++
++	clk: clock-controller {
++		compatible = "anyka,ak7802-clk";
++		syscon = <&sysctrl>;
++		clocks = <&xin12m>;
++		#clock-cells = <1>;
++		#reset-cells = <1>;
++	};
++
++	gpio: pinctrl@8000074 {
++		compatible = "anyka,ak7802-pinctrl";
++		reg = <0x8000074 0x8c>;
++		interrupt-parent = <&sysctrl_intc>;
++		interrupts = <10>;
++		interrupt-controller;
++		#interrupt-cells = <2>;
++		gpio-controller;
++		#gpio-cells = <2>;
++
++		pwm1_pins: pwm1-pins {
++			function = "pwm1";
++			groups = "pwm1";
++		};
++
++		uart1_pins: uart1-pins {
++			function = "uart1";
++			groups = "uart1";
++		};
++
++		uart1_gpio_pins: uart1-gpio-pins {
++			function = "gpio";
++			groups = "uart1-gpio";
++		};
++
++		lcd_pins: lcd-pins {
++			function = "lcd";
++			groups = "lcd";
++		};
++
++		spi1_pins: spi1-pins {
++			function = "spi1";
++			groups = "spi1";
++			bias-disable;
++		};
++
++		sdmmc_pins: sdmmc-pins {
++			function = "sdmmc";
++			groups = "sdmmc1", "sdmmc2";
++			bias-pull-up;
++		};
++
++		sdio_pins: sdio-pins {
++			function = "sdio";
++			groups = "sdio";
++			bias-pull-up;
++			input-enable;
++			drive-strength = <8>;
++		};
++	};
++
++	l2ctrl: system-controller@2002c000 {
++		compatible = "anyka,ak7802-l2ctrl", "syscon";
++		reg = <0x2002c000 0x100>;
++	};
++
++	ps2: ps2@20026000 {
++		compatible = "anyka,ak7802-ps2";
++		reg = <0x20026000 0x10>, <0x48001080 0x80>;
++		reg-names = "uart", "rx-buffer";
++		interrupt-parent = <&main_intc>;
++		interrupts = <16>;
++		clocks = <&clk AK7802_CLK_L2>;
++		anyka,l2-syscon = <&l2ctrl>;
++		status = "disabled";
++	};
++
++	dac: dac@2002e000 {
++		compatible = "anyka,ak7802-dac";
++		reg = <0x2002e000 0x10>;
++		interrupt-parent = <&main_intc>;
++		interrupts = <10>;
++		clocks = <&clk AK7802_CLK_PLL1>, <&clk AK7802_CLK_L2>;
++		clock-names = "pll1", "l2";
++		syscon = <&sysctrl>;
++		anyka,l2-syscon = <&l2ctrl>;
++		status = "disabled";
++	};
++
++	usb0: usb@70000000 {
++		compatible = "anyka,ak7802-musb";
++		reg = <0x70000000 0x400>, <0x48000000 0x600>, <0x48001500 0x80>;
++		reg-names = "mc", "l2-bulk", "l2-ctrl";
++		interrupt-parent = <&main_intc>;
++		interrupts = <25>;
++		interrupt-names = "mc";
++		clocks = <&clk AK7802_CLK_USB>, <&clk AK7802_CLK_L2>;
++		clock-names = "usb", "l2";
++		resets = <&clk AK7802_RESET_USB>;
++		syscon = <&sysctrl>;
++		anyka,l2-syscon = <&l2ctrl>;
++		status = "disabled";
++	};
++
++	usb1: usb@70000800 {
++		compatible = "anyka,ak7802-musb-fs";
++		reg = <0x70000800 0x400>;
++		reg-names = "mc";
++		interrupt-parent = <&main_intc>;
++		interrupts = <23>;
++		interrupt-names = "mc";
++		clocks = <&clk AK7802_CLK_USB_FS>;
++		clock-names = "usb";
++		resets = <&clk AK7802_RESET_USB_FS>;
++		syscon = <&sysctrl>;
++		status = "disabled";
++	};
++
++	l2rng: rng@48001580 {
++		compatible = "anyka,ak7802-l2rng";
++		reg = <0x48001580 0xa80>;
++		clocks = <&clk AK7802_CLK_L2>;
++		status = "disabled";
++	};
++
++	main_intc: interrupt-controller@8000034 {
++		compatible = "anyka,ak7802-intc";
++		reg = <0x8000034 0x9c>;
++		interrupt-controller;
++		#interrupt-cells = <1>;
++	};
++
++	sysctrl_intc: interrupt-controller@800004c {
++		compatible = "anyka,ak7802-sysctrl-intc";
++		reg = <0x800004c 0x4>;
++		interrupt-parent = <&main_intc>;
++		interrupts = <27>;
++		interrupt-controller;
++		#interrupt-cells = <1>;
++	};
++
++	timer@8000018 {
++		compatible = "anyka,ak7802-timer";
++		reg = <0x8000018 0x14>, <0x8000100 0x14>;
++		reg-names = "ctrl", "readback";
++		interrupt-parent = <&sysctrl_intc>;
++		interrupts = <5>;
++		clocks = <&xin12m>;
++	};
++
++	lcd0: lcd-controller@20010000 {
++		compatible = "anyka,ak7802-lcd";
++		reg = <0x20010000 0x1000>, <0x2002d014 0x4>;
++		reg-names = "lcd", "ahb-priority";
++		interrupt-parent = <&main_intc>;
++		interrupts = <1>;
++		clocks = <&clk AK7802_CLK_LCD>;
++		resets = <&clk AK7802_RESET_LCD>;
++		syscon = <&sysctrl>;
++		status = "disabled";
++	};
++
++	spi0: spi@20024000 {
++		compatible = "anyka,ak7802-spi";
++		reg = <0x20024000 0x24>;
++		clocks = <&clk AK7802_CLK_SPI_MCI>;
++		#address-cells = <1>;
++		#size-cells = <0>;
++		status = "disabled";
++	};
++
++	mmc0: mmc@20020000 {
++		compatible = "anyka,ak7802-mmc";
++		reg = <0x20020000 0x44>;
++		reg-names = "mci";
++		interrupt-parent = <&main_intc>;
++		interrupts = <22>, <10>;
++		interrupt-names = "mci", "l2";
++		clocks = <&clk AK7802_CLK_SPI_MCI>, <&clk AK7802_CLK_L2>;
++		clock-names = "mci", "l2";
++		anyka,l2-syscon = <&l2ctrl>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&sdmmc_pins>;
++		bus-width = <4>;
++		max-frequency = <50000000>;
++		no-mmc;
++		no-sdio;
++		status = "disabled";
++	};
++
++	mmc1: mmc@20021000 {
++		compatible = "anyka,ak7802-sdio";
++		reg = <0x20021000 0x44>;
++		reg-names = "mci";
++		interrupt-parent = <&main_intc>;
++		interrupts = <21>;
++		interrupt-names = "mci";
++		clocks = <&clk AK7802_CLK_SDIO>;
++		clock-names = "mci";
++		bus-width = <4>;
++		max-frequency = <25000000>;
++		no-mmc;
++		no-sd;
++		status = "disabled";
++	};
++};

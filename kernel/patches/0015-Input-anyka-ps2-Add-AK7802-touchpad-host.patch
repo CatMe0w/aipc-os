@@ -4,99 +4,12 @@ Date: Mon, 7 Sep 2026 20:22:02 -0600
 Subject: [PATCH] Input: anyka-ps2: Add AK7802 touchpad host
 
 ---
- arch/arm/boot/dts/anyka/ak7802-netbook.dts |   9 +
- arch/arm/boot/dts/anyka/ak7802.dtsi        |  28 +-
- arch/arm/configs/aipc_defconfig            |   3 +-
- drivers/input/serio/Kconfig                |  11 +
- drivers/input/serio/Makefile               |   1 +
- drivers/input/serio/anyka-ps2.c            | 437 +++++++++++++++++++++
- 6 files changed, 486 insertions(+), 3 deletions(-)
+ drivers/input/serio/Kconfig     |  11 +
+ drivers/input/serio/Makefile    |   1 +
+ drivers/input/serio/anyka-ps2.c | 438 ++++++++++++++++++++++++++++++++
+ 3 files changed, 450 insertions(+)
  create mode 100644 drivers/input/serio/anyka-ps2.c
 
-diff --git a/arch/arm/boot/dts/anyka/ak7802-netbook.dts b/arch/arm/boot/dts/anyka/ak7802-netbook.dts
-index d4633d4dd..9034ce1b3 100644
---- a/arch/arm/boot/dts/anyka/ak7802-netbook.dts
-+++ b/arch/arm/boot/dts/anyka/ak7802-netbook.dts
-@@ -129,3 +129,12 @@ &mmc0 {
- 	anyka,input-clock-hz = <124000000>;
- 	status = "okay";
- };
-+
-+&ps2 {
-+	pinctrl-names = "default", "gpio";
-+	pinctrl-0 = <&uart1_pins>;
-+	pinctrl-1 = <&uart1_gpio_pins>;
-+	clk-gpios = <&gpio 14 GPIO_ACTIVE_HIGH>;
-+	data-gpios = <&gpio 15 GPIO_ACTIVE_HIGH>;
-+	status = "okay";
-+};
-diff --git a/arch/arm/boot/dts/anyka/ak7802.dtsi b/arch/arm/boot/dts/anyka/ak7802.dtsi
-index 94d44b849..9e469a1e8 100644
---- a/arch/arm/boot/dts/anyka/ak7802.dtsi
-+++ b/arch/arm/boot/dts/anyka/ak7802.dtsi
-@@ -23,6 +23,16 @@ pinctrl: pinctrl {
- 		compatible = "anyka,ak7802-pinctrl";
- 		syscon = <&sysctrl>;
- 
-+		uart1_pins: uart1-pins {
-+			function = "uart1";
-+			groups = "uart1";
-+		};
-+
-+		uart1_gpio_pins: uart1-gpio-pins {
-+			function = "gpio";
-+			groups = "uart1-gpio";
-+		};
-+
- 		lcd_pins: lcd-pins {
- 			function = "lcd";
- 			groups = "lcd";
-@@ -53,7 +63,7 @@ sdio_pins: sdio-pins {
- 	};
- 
- 	gpio: gpio-controller@8000074 {
--		compatible = "anyka,ak880x-gpio";
-+		compatible = "anyka,ak7802-gpio", "anyka,ak880x-gpio";
- 		reg = <0x8000074 0x8c>;
- 		interrupt-parent = <&sysctrl_intc>;
- 		interrupts = <10>;
-@@ -64,6 +74,22 @@ gpio: gpio-controller@8000074 {
- 		ngpios = <117>;
- 	};
- 
-+	l2ctrl: system-controller@2002c000 {
-+		compatible = "anyka,ak7802-l2ctrl", "syscon";
-+		reg = <0x2002c000 0x100>;
-+	};
-+
-+	ps2: ps2@20026000 {
-+		compatible = "anyka,ak7802-ps2";
-+		reg = <0x20026000 0x10>, <0x48001080 0x80>;
-+		reg-names = "uart", "rx-buffer";
-+		interrupt-parent = <&main_intc>;
-+		interrupts = <16>;
-+		syscon = <&sysctrl>;
-+		anyka,l2-syscon = <&l2ctrl>;
-+		status = "disabled";
-+	};
-+
- 	main_intc: interrupt-controller@8000000 {
- 		compatible = "anyka,ak880x-intc";
- 		reg = <0x8000000 0x1000>;
-diff --git a/arch/arm/configs/aipc_defconfig b/arch/arm/configs/aipc_defconfig
-index f7ad19b9d..0c808880f 100644
---- a/arch/arm/configs/aipc_defconfig
-+++ b/arch/arm/configs/aipc_defconfig
-@@ -38,8 +38,7 @@ CONFIG_DM9000_GPIO_BUS=y
- CONFIG_INPUT_EVDEV=y
- # CONFIG_KEYBOARD_ATKBD is not set
- CONFIG_KEYBOARD_GPIO_POLLED=y
--# CONFIG_MOUSE_PS2 is not set
--# CONFIG_SERIO is not set
-+CONFIG_SERIO_ANYKA_PS2=y
- # CONFIG_LEGACY_PTYS is not set
- # CONFIG_HW_RANDOM is not set
- # CONFIG_PTP_1588_CLOCK is not set
 diff --git a/drivers/input/serio/Kconfig b/drivers/input/serio/Kconfig
 index 087f0203f..bf353fd52 100644
 --- a/drivers/input/serio/Kconfig
@@ -132,12 +45,19 @@ index 7f5137dc0..145c64809 100644
  obj-$(CONFIG_USERIO)		+= userio.o
 diff --git a/drivers/input/serio/anyka-ps2.c b/drivers/input/serio/anyka-ps2.c
 new file mode 100644
-index 000000000..69bd1426c
+index 000000000..d1bc23218
 --- /dev/null
 +++ b/drivers/input/serio/anyka-ps2.c
-@@ -0,0 +1,437 @@
+@@ -0,0 +1,438 @@
 +// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Anyka AK7802 PS/2 touchpad host
++ *
++ * Copyright (C) 2026 CatMe0w
++ */
++
 +#include <linux/bitfield.h>
++#include <linux/clk.h>
 +#include <linux/delay.h>
 +#include <linux/gpio/consumer.h>
 +#include <linux/interrupt.h>
@@ -181,7 +101,7 @@ index 000000000..69bd1426c
 +	struct serio *serio;
 +	void __iomem *base;
 +	void __iomem *rx_buf;
-+	struct regmap *sysctrl;
++	struct clk *clock;
 +	struct regmap *l2;
 +	struct pinctrl *pinctrl;
 +	struct pinctrl_state *uart_pins;
@@ -367,6 +287,7 @@ index 000000000..69bd1426c
 +		local_irq_restore(flags);
 +	}
 +	mux_ret = pinctrl_select_state(ps2->pinctrl, ps2->uart_pins);
++	gpiod_direction_input(ps2->clk);
 +	if (!ret)
 +		ret = mux_ret;
 +	spin_lock_irqsave(&ps2->lock, flags);
@@ -400,18 +321,11 @@ index 000000000..69bd1426c
 +static int anyka_ps2_open(struct serio *serio)
 +{
 +	struct anyka_ps2 *ps2 = serio->port_data;
-+	u32 pll, div, asic, half;
++	u32 half;
 +	unsigned long flags;
 +	int ret;
 +
-+	ret = regmap_read(ps2->sysctrl, 4, &pll);
-+	if (ret)
-+		return ret;
-+	div = FIELD_GET(GENMASK(8, 6), pll);
-+	asic = 4000000 * (62 + FIELD_GET(GENMASK(5, 0), pll));
-+	asic /= 1 + FIELD_GET(GENMASK(20, 17), pll);
-+	asic /= div ? BIT(div) : 2;
-+	half = (asic * 4 + PS2_BAUD) / (PS2_BAUD * 2);
++	half = (clk_get_rate(ps2->clock) * 4 + PS2_BAUD) / (PS2_BAUD * 2);
 +	ps2->control = ((half / 2 - 1) & 0xffff) | UART_ENABLE |
 +		       UART_TIMEOUT_ENABLE | UART_ODD_PARITY;
 +	if (half & 1)
@@ -485,9 +399,9 @@ index 000000000..69bd1426c
 +	ps2->rx_buf = devm_platform_ioremap_resource(pdev, 1);
 +	if (IS_ERR(ps2->rx_buf))
 +		return PTR_ERR(ps2->rx_buf);
-+	ps2->sysctrl = syscon_regmap_lookup_by_phandle(dev->of_node, "syscon");
-+	if (IS_ERR(ps2->sysctrl))
-+		return dev_err_probe(dev, PTR_ERR(ps2->sysctrl), "no sysctrl\n");
++	ps2->clock = devm_clk_get_enabled(dev, NULL);
++	if (IS_ERR(ps2->clock))
++		return dev_err_probe(dev, PTR_ERR(ps2->clock), "no clock\n");
 +	ps2->l2 = syscon_regmap_lookup_by_phandle(dev->of_node, "anyka,l2-syscon");
 +	if (IS_ERR(ps2->l2))
 +		return dev_err_probe(dev, PTR_ERR(ps2->l2), "no L2 controller\n");

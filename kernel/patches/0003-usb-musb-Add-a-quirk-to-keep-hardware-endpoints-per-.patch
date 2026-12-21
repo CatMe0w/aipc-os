@@ -1,0 +1,160 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: CatMe0w <CatMe0w@live.cn>
+Date: Sat, 19 Dec 2026 13:40:34 -0600
+Subject: [PATCH] usb: musb: Add a quirk to keep hardware endpoints per pipe
+
+---
+ drivers/usb/musb/musb_core.c |  2 +-
+ drivers/usb/musb/musb_core.h |  1 +
+ drivers/usb/musb/musb_host.c | 46 +++++++++++++++++++++++++++++-------
+ 3 files changed, 40 insertions(+), 9 deletions(-)
+
+diff --git a/drivers/usb/musb/musb_core.c b/drivers/usb/musb/musb_core.c
+index 2dddd7a53..b635031f0 100644
+--- a/drivers/usb/musb/musb_core.c
++++ b/drivers/usb/musb/musb_core.c
+@@ -1575,7 +1575,7 @@ static int ep_config_from_hw(struct musb *musb)
+ 		musb->bulk_ep = hw_ep;
+ 	}
+ 
+-	if (!musb->bulk_ep) {
++	if (!musb->bulk_ep && !(musb->ops->quirks & MUSB_FIXED_HW_EP)) {
+ 		pr_debug("%s: missing bulk\n", musb_driver_name);
+ 		return -EINVAL;
+ 	}
+diff --git a/drivers/usb/musb/musb_core.h b/drivers/usb/musb/musb_core.h
+index 91b5b6b66..a532d8615 100644
+--- a/drivers/usb/musb/musb_core.h
++++ b/drivers/usb/musb/musb_core.h
+@@ -143,6 +143,7 @@ struct musb_io;
+  */
+ struct musb_platform_ops {
+ 
++#define MUSB_FIXED_HW_EP	BIT(10)
+ #define MUSB_G_NO_SKB_RESERVE	BIT(9)
+ #define MUSB_DA8XX		BIT(8)
+ #define MUSB_PRESERVE_SESSION	BIT(7)
+diff --git a/drivers/usb/musb/musb_host.c b/drivers/usb/musb/musb_host.c
+index 31b061248..87712de48 100644
+--- a/drivers/usb/musb/musb_host.c
++++ b/drivers/usb/musb/musb_host.c
+@@ -187,6 +187,16 @@ static struct musb_qh *musb_ep_get_qh(struct musb_hw_ep *ep, int is_in)
+ 	return is_in ? ep->in_qh : ep->out_qh;
+ }
+ 
++/*
++ * With MUSB_FIXED_HW_EP, a periodic or bulk qh keeps its hardware endpoint
++ * from its first URB until the endpoint is disabled.
++ */
++static bool musb_qh_fixed(struct musb *musb, struct musb_qh *qh)
++{
++	return (musb->ops->quirks & MUSB_FIXED_HW_EP) &&
++	       qh->type != USB_ENDPOINT_XFER_CONTROL;
++}
++
+ /*
+  * Start the URB at the front of an endpoint's queue
+  * end must be claimed from the caller.
+@@ -331,7 +341,7 @@ static void musb_advance_schedule(struct musb *musb, struct urb *urb,
+ 	/* reclaim resources (and bandwidth) ASAP; deschedule it, and
+ 	 * invalidate qh as soon as list_empty(&hep->urb_list)
+ 	 */
+-	if (qh && list_empty(&qh->hep->urb_list)) {
++	if (qh && list_empty(&qh->hep->urb_list) && !musb_qh_fixed(musb, qh)) {
+ 		struct list_head	*head;
+ 		struct dma_controller	*dma = musb->dma_controller;
+ 
+@@ -381,7 +391,7 @@ static void musb_advance_schedule(struct musb *musb, struct urb *urb,
+ 		}
+ 	}
+ 
+-	if (qh != NULL && qh->is_ready) {
++	if (qh != NULL && qh->is_ready && next_urb(qh)) {
+ 		musb_dbg(musb, "... next ep%d %cX urb %p",
+ 		    hw_ep->epnum, is_in ? 'R' : 'T', next_urb(qh));
+ 		musb_start_urb(musb, is_in, qh);
+@@ -857,6 +867,9 @@ static void musb_ep_program(struct musb *musb, u8 epnum,
+ 
+ 			/* scrub any stale state, leaving toggle alone */
+ 			csr &= MUSB_RXCSR_DISNYET;
++
++			if (musb_qh_fixed(musb, qh))
++				csr |= musb->io.set_toggle(qh, is_out, urb);
+ 		}
+ 
+ 		/* kick things off */
+@@ -2043,7 +2056,7 @@ static int musb_schedule(
+ 		if (musb_ep_get_qh(hw_ep, is_in) != NULL)
+ 			continue;
+ 
+-		if (hw_ep == musb->bulk_ep)
++		if (hw_ep == musb->bulk_ep && !musb_qh_fixed(musb, qh))
+ 			continue;
+ 
+ 		if (is_in)
+@@ -2079,7 +2092,8 @@ static int musb_schedule(
+ 		}
+ 	}
+ 	/* use bulk reserved ep1 if no other ep is free */
+-	if (best_end < 0 && qh->type == USB_ENDPOINT_XFER_BULK) {
++	if (best_end < 0 && qh->type == USB_ENDPOINT_XFER_BULK &&
++	    !musb_qh_fixed(musb, qh)) {
+ 		hw_ep = musb->bulk_ep;
+ 		if (is_in)
+ 			head = &musb->in_bulk;
+@@ -2145,8 +2159,13 @@ static int musb_urb_enqueue(
+ 	spin_lock_irqsave(&musb->lock, flags);
+ 	ret = usb_hcd_link_urb_to_ep(hcd, urb);
+ 	qh = ret ? NULL : hep->hcpriv;
+-	if (qh)
++	if (qh) {
+ 		urb->hcpriv = qh;
++		/* start an idle fixed qh */
++		if (musb_qh_fixed(musb, qh) && qh->is_ready &&
++		    list_is_singular(&hep->urb_list))
++			musb_start_urb(musb, usb_pipein(urb->pipe), qh);
++	}
+ 	spin_unlock_irqrestore(&musb->lock, flags);
+ 
+ 	/* DMA mapping was already done, if needed, and this urb is on
+@@ -2415,7 +2434,8 @@ static int musb_urb_dequeue(struct usb_hcd *hcd, struct urb *urb, int status)
+ 		/* If nothing else (usually musb_giveback) is using it
+ 		 * and its URB list has emptied, recycle this qh.
+ 		 */
+-		if (ready && list_empty(&qh->hep->urb_list)) {
++		if (ready && list_empty(&qh->hep->urb_list) &&
++		    !musb_qh_fixed(musb, qh)) {
+ 			musb_ep_set_qh(qh->hw_ep, is_in, NULL);
+ 			qh->hep->hcpriv = NULL;
+ 			list_del(&qh->ring);
+@@ -2452,11 +2472,12 @@ musb_h_disable(struct usb_hcd *hcd, struct usb_host_endpoint *hep)
+ 		urb = next_urb(qh);
+ 
+ 		/* make software (then hardware) stop ASAP */
+-		if (!urb->unlinked)
++		if (urb && !urb->unlinked)
+ 			urb->status = -ESHUTDOWN;
+ 
+ 		/* cleanup */
+-		musb_cleanup_urb(urb, qh);
++		if (urb)
++			musb_cleanup_urb(urb, qh);
+ 
+ 		/* Then nuke all the others ... and advance the
+ 		 * queue on hw_ep (e.g. bulk ring) when we're done.
+@@ -2466,6 +2487,15 @@ musb_h_disable(struct usb_hcd *hcd, struct usb_host_endpoint *hep)
+ 			urb->status = -ESHUTDOWN;
+ 			musb_advance_schedule(musb, urb, qh->hw_ep, is_in);
+ 		}
++
++		/* a fixed qh outlives its URBs */
++		if (hep->hcpriv == qh && musb_qh_fixed(musb, qh)) {
++			if (is_in)
++				qh->hw_ep->rx_reinit = 1;
++			musb_ep_set_qh(qh->hw_ep, is_in, NULL);
++			hep->hcpriv = NULL;
++			kfree(qh);
++		}
+ 	} else {
+ 		/* Just empty the queue; the hardware is busy with
+ 		 * other transfers, and since !qh->is_ready nothing
