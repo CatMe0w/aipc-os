@@ -5,6 +5,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(dirname "$here")"
 
 build="${BUILD_DIR:-$here/build}"
+[[ "$build" = /* ]] || build="$PWD/$build"
 
 # SHA-512 crypt hash for the default root password "root".
 root_password_hash='$6$aipcos$esT5q1gBxKXbRVnrCZNtvygUG/IW87dsiFH9RQ4ahluEHMPNO6KYjM9b14xzC3fS/fnQTAQyIwpxt6EXSLApX/'
@@ -18,6 +19,9 @@ PATH="$PATH:/usr/sbin:/sbin"
 need() {
     command -v "$1" >/dev/null || { echo "missing tool: $1" >&2; exit 1; }
 }
+need sudo
+need tar
+need xz
 need genimage
 need mkfs.vfat
 need mcopy
@@ -115,9 +119,8 @@ stage "$haret_dist/haret.exe"               haret.exe \
     "Build it with: ./sdcard/haret/build.sh"
 stage "$here/haret/startup.txt"             startup.txt \
     "It is committed. Check out the repository again"
-stage "${ZIMAGE:-$build/zImage}"            linux/zImage \
-    "Build the kernel and append the device tree, then put the result at
-$build/zImage or point ZIMAGE at it. See kernel/README.md"
+stage "${ZIMAGE:-$root/kernel/build/zImage}" linux/zImage \
+    "Build it with: make kernel, or point ZIMAGE at a zImage with the device tree appended"
 
 if [ ! -f "$tarball" ]; then
     echo "Downloading $(basename "$URL")"

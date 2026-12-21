@@ -1,6 +1,6 @@
 # HaRET
 
-Build recipe and boot script for HaRET, which warm-boots Linux from stock Windows CE.
+Build recipe and boot script for HaRET, which loads [aipc-boot](../../baremetal/aipc-boot/README.md) (`BOOT.BIN`) from stock Windows CE.
 
 Pinned upstream commit: `ef3a2d0b0791cd733627ebf3c2d1e5232527764b`. Toolchain: cegcc release `2026-04-14-154823` from [Brain Hackers](https://github.com/brain-hackers/cegcc-build).
 

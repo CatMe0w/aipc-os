@@ -4,6 +4,7 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 sdcard="$(dirname "$here")"
 build="${BUILD_DIR:-$sdcard/build/haret}"
+[[ "$build" = /* ]] || build="$PWD/$build"
 download="$build/download"
 source_root="$build/source"
 toolchain_root="$build/toolchain"

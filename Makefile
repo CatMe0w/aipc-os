@@ -1,5 +1,4 @@
 STUBS = tools/opennboot/stub tools/aipc-ddr-init/stub tools/ak7802-nand-dump-min/stub
-ZIMAGE ?= kernel/build/zImage
 
 all: baremetal stubs
 
@@ -13,7 +12,7 @@ kernel:
 	./kernel/build.sh
 
 sdcard:
-	ZIMAGE=$(ZIMAGE) ./sdcard/build.sh
+	./sdcard/build.sh
 
 clean:
 	$(MAKE) -C baremetal clean

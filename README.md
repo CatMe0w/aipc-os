@@ -12,7 +12,7 @@ Installation guides and documentation: https://aipc-os.catme0w.org/
 
 ## Building from source
 
-Clone the repository with its submodules and sync the Python workspace first:
+Clone the repository with its submodules and sync the Python workspace with [uv](https://docs.astral.sh/uv/) first:
 
 ```sh
 git clone --recursive https://github.com/CatMe0w/aipc-os
@@ -40,7 +40,7 @@ Produces `kernel/build/zImage`.
 
 ### SD card image
 
-Requires a Linux host with `sudo`, `genimage`, `mtools`, `dosfstools`, `e2fsprogs`, and `zip`. Build the bare-metal images and kernel first, then run:
+Requires a Linux host with `sudo`. Build the bare-metal images and kernel first, then run:
 
 ```sh
 make sdcard

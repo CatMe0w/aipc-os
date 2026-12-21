@@ -3,6 +3,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 build="${BUILD_DIR:-$here/build}"
+[[ "$build" = /* ]] || build="$PWD/$build"
 download="$build/download"
 
 # CONFIG_EXTRA_FIRMWARE_DIR is "../firmware", a sibling of the source tree.
@@ -68,7 +69,7 @@ need xz
 if [ -n "$missing" ]; then
     echo "Missing tools:$missing" >&2
     echo "On Debian and Ubuntu, install them with:" >&2
-    echo "  sudo apt-get install bc bison build-essential curl flex gcc-arm-linux-gnueabi libssl-dev xz-utils" >&2
+    echo "  sudo apt-get install bc bison build-essential curl flex gcc-arm-linux-gnueabi libssl-dev patch xz-utils" >&2
     exit 1
 fi
 
