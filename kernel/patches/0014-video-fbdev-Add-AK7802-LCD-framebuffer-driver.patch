@@ -48,7 +48,7 @@ index 0b17c8781..7f0b8d3d4 100644
  # the test framebuffer is last
 diff --git a/drivers/video/fbdev/anyka-lcdfb.c b/drivers/video/fbdev/anyka-lcdfb.c
 new file mode 100644
-index 000000000..f2f9605f8
+index 000000000..bc5257087
 --- /dev/null
 +++ b/drivers/video/fbdev/anyka-lcdfb.c
 @@ -0,0 +1,600 @@
@@ -130,7 +130,7 @@ index 000000000..f2f9605f8
 +
 +#define BACKLIGHT_PERIOD	12000
 +#define BACKLIGHT_MAX		100
-+#define BACKLIGHT_DEFAULT	70
++#define BACKLIGHT_DEFAULT	100
 +
 +static const struct fb_fix_screeninfo anyka_lcdfb_fix = {
 +	.id		= "anyka-lcdfb",
@@ -323,7 +323,7 @@ index 000000000..f2f9605f8
 +	u32 high;
 +
 +	if (!brightness)
-+		return 0;
++		return BACKLIGHT_PERIOD;
 +	if (brightness >= BACKLIGHT_MAX)
 +		return 0xffffU << 16;
 +
