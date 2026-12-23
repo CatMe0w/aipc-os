@@ -934,7 +934,7 @@ void ui_apply_theme(void)
 
 /* Card */
 
-static void reload(int startup)
+static void reload(int start_autoboot)
 {
     const char *msg = NULL;
 
@@ -958,7 +958,7 @@ static void reload(int startup)
 
     if (msg) {
         modal_error("entries.ini", "Error in entries.ini", msg);
-    } else if (startup && card_state() == CARD_READY) {
+    } else if (start_autoboot && card_state() == CARD_READY) {
         autoboot = AUTOBOOT_WAIT_KBD;
     }
 }
@@ -1153,7 +1153,7 @@ static void poll_keyboard(void)
     }
 }
 
-void ui_run(void)
+void ui_run(int start_autoboot)
 {
     lv_init();
     lv_tick_set_cb(timer_ms);
@@ -1168,7 +1168,7 @@ void ui_run(void)
 
     build_screen();
     battery_tick(1);
-    reload(1);
+    reload(start_autoboot);
     page_item[0] = launch_default();
     in_content = 1;
     ui_rebuild();

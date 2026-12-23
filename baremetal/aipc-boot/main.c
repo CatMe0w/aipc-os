@@ -1,6 +1,7 @@
 #include "kbd.h"
 #include "lcd.h"
 #include "log.h"
+#include "mmio.h"
 #include "mmu.h"
 #include "soc.h"
 #include "boot.h"
@@ -15,6 +16,13 @@
 #define SYSCTRL_BASE  0x08000000u
 #define PERIPH_BASE   0x20000000u  /* LCD, MCI, SPI, NFC, L2, RAMCTRL */
 #define L2_BUF_BASE   0x48000000u
+
+/* The bootrom writes its boot mode here. See docs/bootrom/boot-flow.md. */
+#define BOOT_MODE     REG32(SYSCTRL_BASE + 0x54u)
+#define BOOT_MODE_USB 0x01000000u
+
+/* HaRET passes mtype from sdcard/haret/startup.txt in r1. */
+#define HARET_MTYPE   0x43504941u  /* "AIPC" */
 
 /*
  * The framebuffer sections stay uncached, because the LCD controller does not
@@ -52,8 +60,10 @@ void boot_hw_init(void)
     kbd_init();
 }
 
-void boot_main(void)
+void boot_main(uint32_t r1)
 {
+    int autoboot = r1 != HARET_MTYPE && BOOT_MODE != BOOT_MODE_USB;
+
     power_hold();
     work_led(1);
     speaker_amp(0);
@@ -61,9 +71,11 @@ void boot_main(void)
     uart_init();
     log_init();
     log_puts("aipc-boot\n");
+    if (!autoboot)
+        log_puts("autoboot off\n");
 
     boot_hw_init();
     sysinfo_read();
     card_init();
-    ui_run();
+    ui_run(autoboot);
 }
