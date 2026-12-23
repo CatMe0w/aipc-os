@@ -3,6 +3,7 @@
 #include "cfw_abi.h"
 #include "entries.h"
 #include "log.h"
+#include "mmio.h"
 #include "mmu.h"
 #include "nand.h"
 #include "sd.h"
@@ -10,6 +11,10 @@
 #include "soc.h"
 #include "storage.h"
 #include "timer.h"
+
+#define SYSCTRL(off)     REG32(0x08000000u + (off))
+#define INT_ENABLE_IRQ   0x34u
+#define INT_ENABLE_FIQ   0x38u
 
 /* Our own load address. No payload may grow into it. */
 #define IMAGE_BASE   0x33000000u
@@ -37,6 +42,8 @@ extern void jump_linux(uint32_t entry, uint32_t atags)
 /* Every entry below expects the MMU and the caches off. */
 static void quiesce(void)
 {
+    SYSCTRL(INT_ENABLE_IRQ) = 0;
+    SYSCTRL(INT_ENABLE_FIQ) = 0;
     timer_stop();
     mmu_cache_disable();
 }

@@ -8,8 +8,6 @@
 #include "ui_priv.h"
 
 #define SYSCTRL(off)     REG32(0x08000000u + (off))
-#define INT_MASK_IRQ     0x34u
-#define INT_MASK_FIQ     0x38u
 #define MULFUN_CON1      0x58u
 #define  USB_SEL         0x00000007u
 
@@ -59,8 +57,6 @@ void power_off(void)
 void power_restart(void)
 {
     stop_outputs();
-    SYSCTRL(INT_MASK_IRQ) = 0;
-    SYSCTRL(INT_MASK_FIQ) = 0;
     /* A live USB block writes into the L2 buffers that the bootrom uses. */
     SYSCTRL(MULFUN_CON1) &= ~USB_SEL;
     /* lcd_dark() waits for the backlight to go off before scan out stops.

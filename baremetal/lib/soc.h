@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 
+void uart_l2_reset(void);
 void uart_init(void);
 void uart_putc(char c);
 

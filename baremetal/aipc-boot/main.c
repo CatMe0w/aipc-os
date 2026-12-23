@@ -68,6 +68,7 @@ void boot_main(uint32_t r1)
     work_led(1);
     speaker_amp(0);
 
+    uart_l2_reset();
     uart_init();
     log_init();
     log_puts("aipc-boot\n");

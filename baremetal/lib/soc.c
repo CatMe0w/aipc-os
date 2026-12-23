@@ -1,6 +1,9 @@
 #include "soc.h"
 #include "mmio.h"
 
+#define SYSCTRL_CLKRST      REG32(0x0800000Cu)
+#define UART_L2_RESET       0x80000000u
+
 #define SYSCTRL_SHAREPIN2   REG32(0x08000074u)
 #define SYSCTRL_SHAREPIN1   REG32(0x08000078u)
 
@@ -46,6 +49,16 @@
 #define STR_(x)         #x
 #define STR(x)          STR_(x)
 
+static int uart_stuck;
+
+void uart_l2_reset(void)
+{
+    uint32_t clkrst = SYSCTRL_CLKRST & ~UART_L2_RESET;
+
+    SYSCTRL_CLKRST = clkrst | UART_L2_RESET;
+    SYSCTRL_CLKRST = clkrst;
+}
+
 /* Write the divider only if the controller is unconfigured. A bootrom can
  * set a different one, and an overwrite would change the baud rate. */
 void uart_init(void)
@@ -59,14 +72,18 @@ void uart_init(void)
 
 void uart_putc(char c)
 {
+    if (uart_stuck)
+        return;
     L2CTR_UART_PORT_CFG |= 0x00010000u;
     L2_UART_TX_PORT = (uint32_t)(uint8_t)c;
     L2_UART_TX_FRAC = 0u;
     UART_CTRL |= 0x10000000u;
     UART_CFG  |= 0x00010010u;
-    /* Bounded, so that a broken UART cannot hang the system. */
-    for (uint32_t i = 0; i < UART_TX_LIMIT && (UART_COUNT & 0x1FFFu) != 0u; ++i)
-        ;
+    /* The full wait takes 135 ms with the caches off. */
+    for (uint32_t i = 0; i < UART_TX_LIMIT; ++i)
+        if ((UART_COUNT & 0x1FFFu) == 0u)
+            return;
+    uart_stuck = 1;
 }
 
 /* Both NAND and MMC stall if bits 29:28 are clear. The bootrom sets them on a
