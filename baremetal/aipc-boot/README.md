@@ -10,6 +10,8 @@ Files live on the first FAT32 partition of the SD card.
 
 ### `aipc-boot/entries.ini`
 
+Optional. To customize boot entries, copy `aipc-boot/entries.default.ini` file to `aipc-boot/entries.ini` and edit the copy. `entries.ini` replaces the default entries entirely.
+
 Each section defines one Linux boot entry whose menu title is the section name. Entries missing `type=linux` or `kernel` are rejected.
 
 | Key | Required | Value |

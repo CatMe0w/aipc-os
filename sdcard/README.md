@@ -19,4 +19,4 @@ Build recipe for the AIPC OS SD card image and HaRET warm-boot files. Supports b
 Run `make sdcard` from the repository root after building bare-metal images (`make`) and the kernel (`make kernel`). Outputs in `sdcard/build/images/`:
 
 - `aipc-os-sdcard.img`: full SD card image with default configuration.
-- `aipc-os-update.zip`: boot partition archive excluding `aipc-boot/entries.ini` for non-destructive updates.
+- `aipc-os-update.zip`: boot partition archive for updating an existing card.

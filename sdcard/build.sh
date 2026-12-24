@@ -111,8 +111,6 @@ stage "$root/baremetal/gdbstub/gdbstub-0x33A00000.elf" \
 stage "$root/baremetal/doom/doom.elf" \
     aipc-boot/payloads/doom.elf \
     "Build it with: make -C baremetal doom"
-stage "$here/entries.default.ini"           aipc-boot/entries.ini \
-    "It is committed. Check out the repository again"
 stage "$here/entries.default.ini"           aipc-boot/entries.default.ini \
     "It is committed. Check out the repository again"
 stage "$haret_dist/haret.exe"               haret.exe \
@@ -150,12 +148,9 @@ sudo genimage \
 
 sudo chown -R "$(id -u):$(id -g)" "$build/images"
 
-# The update archive leaves out the files that users edit, so that it can
-# overwrite partition 1 of a card that is in use.
 echo "Building the update archive"
 rm -f "$build/images/aipc-os-update.zip"
-(cd "$build/input" && zip -X -r -q "$build/images/aipc-os-update.zip" . \
-    -x aipc-boot/entries.ini)
+(cd "$build/input" && zip -X -r -q "$build/images/aipc-os-update.zip" .)
 
 echo "Done: $build/images/aipc-os-sdcard.img"
 echo "      $build/images/aipc-os-update.zip"

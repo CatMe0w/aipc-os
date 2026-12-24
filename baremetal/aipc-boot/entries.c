@@ -6,9 +6,10 @@
 
 struct entry entries[ENTRIES_MAX];
 int entry_count;
+const char *entries_file = ENTRIES_FILE;
 
 static char text[4096];
-static char message[64];
+static char message[80];
 
 struct parse {
     const char *section;  /* of the entry that the next key belongs to */
@@ -74,19 +75,28 @@ const char *entries_load(void)
     int rc;
 
     entry_count = 0;
-    rc = storage_load(ENTRIES_PATH, text, sizeof(text) - 1, &size);
+    entries_file = ENTRIES_FILE;
+    rc = storage_load(ENTRIES_DIR ENTRIES_FILE, text, sizeof(text) - 1, &size);
+    if (rc == STORAGE_ENOTFOUND) {
+        entries_file = ENTRIES_DEFAULT_FILE;
+        rc = storage_load(ENTRIES_DIR ENTRIES_DEFAULT_FILE, text,
+                          sizeof(text) - 1, &size);
+    }
     if (rc == STORAGE_ENOTFOUND)
         return NULL;
-    if (rc == STORAGE_ESIZE)
-        return "entries.ini is empty or larger than 4 KB.";
-    if (rc)
-        return "entries.ini could not be read from the SD card.";
+    if (rc) {
+        lv_snprintf(message, sizeof(message),
+                 rc == STORAGE_ESIZE ? "%s is empty or larger than 4 KB."
+                                     : "%s could not be read from the SD card.",
+                 entries_file);
+        return message;
+    }
     text[size] = 0;
     rc = ini_parse(text, on_key, &p);
     if (rc == -1) {
         finish(&p);
         lv_snprintf(message, sizeof(message),
-                 "entries.ini has more than %d entries.", ENTRIES_MAX);
+                 "%s has more than %d entries.", entries_file, ENTRIES_MAX);
         return message;
     }
     /* The parse stops at a line that is not valid. That line belongs to the
@@ -95,13 +105,13 @@ const char *entries_load(void)
         struct entry *e = &entries[entry_count - 1];
 
         lv_snprintf(e->error, sizeof(e->error),
-                 "Invalid syntax on line %d of entries.ini.", rc);
+                 "Invalid syntax on line %d of %s.", rc, entries_file);
         return NULL;
     }
     finish(&p);
     if (rc > 0) {
         lv_snprintf(message, sizeof(message),
-                 "Invalid syntax on line %d of entries.ini.", rc);
+                 "Invalid syntax on line %d of %s.", rc, entries_file);
         return message;
     }
     return NULL;

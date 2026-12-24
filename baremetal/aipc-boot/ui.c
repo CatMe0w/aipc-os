@@ -957,7 +957,7 @@ static void reload(int start_autoboot)
     update_top_bar();
 
     if (msg) {
-        modal_error("entries.ini", "Error in entries.ini", msg);
+        modal_error(entries_file, "Error in boot entries", msg);
     } else if (start_autoboot && card_state() == CARD_READY) {
         autoboot = AUTOBOOT_WAIT_KBD;
     }
