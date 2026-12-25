@@ -1,0 +1,16 @@
+@mixin face($family, $package, $weight, $style: normal) {
+  @font-face {
+    font-family: $family;
+    font-weight: $weight;
+    font-style: $style;
+    font-display: block;
+    src: url("@fontsource/#{$package}/files/#{$package}-latin-#{$weight}-#{$style}.woff2") format("woff2");
+  }
+}
+
+@include face("Doto", "doto", 700);
+@include face("IBM Plex Mono", "ibm-plex-mono", 400);
+@include face("IBM Plex Mono", "ibm-plex-mono", 600);
+@include face("IBM Plex Sans", "ibm-plex-sans", 400);
+@include face("IBM Plex Sans", "ibm-plex-sans", 400, italic);
+@include face("IBM Plex Sans", "ibm-plex-sans", 600);

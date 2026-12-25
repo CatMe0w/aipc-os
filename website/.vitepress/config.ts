@@ -49,6 +49,8 @@ export default defineConfig({
     socialLinks: [{ icon: "github", link: "https://github.com/CatMe0w/aipc-os" }],
   },
   markdown: {
+    // Caching always would somehow miss changes to the guide.
+    cache: false,
     config(md) {
       translateAlerts(md);
       resolveImages(md);
@@ -70,9 +72,12 @@ export default defineConfig({
     css: { preprocessorOptions: { scss: { api: "modern-compiler", quietDeps: true } } },
   },
   transformPageData: describeGuide,
-  // A late font swap moves the page after the browser has scrolled to a heading.
-  transformHead: ({ assets }) =>
-    assets
-      .filter((file) => /ibm-plex-(sans|mono)-latin-400-normal\.[\w-]+\.woff2$/.test(file))
-      .map((href) => ["link", { rel: "preload", href, as: "font", type: "font/woff2", crossorigin: "" }]),
+  // Fonts load with the page, so that text does not wait for the style sheet to request them.
+  transformHead({ assets, pageData }) {
+    const fonts = ["sans-latin-400-normal", "sans-latin-600-normal", "mono-latin-400-normal"];
+    if (pageData.frontmatter.layout === "page") fonts.push("mono-latin-600-normal");
+    return assets
+      .filter((file) => file.endsWith(".woff2") && fonts.some((font) => file.includes(font)))
+      .map((href) => ["link", { rel: "preload", href, as: "font", type: "font/woff2", crossorigin: "" }]);
+  },
 });
