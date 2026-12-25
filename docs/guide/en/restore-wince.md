@@ -92,4 +92,4 @@ You don't need any of the other files in the package.
 >
 > Before restarting your device, we recommend staying on the `Tools` page and [installing openNBOOT](autoboot.md) again.
 >
-> That way, even if the new firmware fails to boot, you can still access the AIPC OS boot menu with the SD card inserted. You can then try another firmware package or restore a backup without having to short the pins on the motherboard again.
+> That way, even if the new firmware fails to boot, you can still access the AIPC OS boot menu with the SD card inserted. You can then try another firmware package or restore a backup without having to short the holes on the motherboard again.

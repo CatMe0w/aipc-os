@@ -9,7 +9,7 @@ The AK7802 has a built-in bootloader (BootROM) that can load and run programs fr
 - An SD card with the AIPC OS image already written to it
 - A computer running Windows or Linux
 - A USB-A to USB-A male-to-male data cable
-- A jumper cap, a pair of metal tweezers, or a piece of wire to short two pins on the motherboard
+- A pair of metal tweezers or a piece of wire to short two holes on the motherboard
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) installed on your computer
 
 Due to a compatibility issue with the AK7802's USB boot mode, macOS can't properly recognize the device.
@@ -48,10 +48,15 @@ Leave Zadig open for now. You'll install the driver once you've connected your A
 1. Insert the SD card you prepared earlier into your AIPC.
 2. Turn off your AIPC and unplug the power adapter.
 3. Open the battery cover on the underside of the device and remove the battery, if present.
-4. Near the center of the battery compartment, look for two pins labeled `DL_JUMP` on the exposed part of the motherboard.
-5. Short the two pins using a jumper cap, a pair of metal tweezers, or a piece of wire.
-6. While keeping the pins shorted, plug one end of the USB cable into the USB port on the **back** of your AIPC and the other end into your computer.
-7. Once your computer detects a new USB device, you can remove the jumper cap, tweezers, or wire.
+4. Near the center of the battery compartment, look for two metal-ringed holes labeled `DL_JUMP` on the exposed part of the motherboard.
+
+   ![Location of DL_JUMP in the battery compartment](../images/dl-jump.webp)
+
+   ![Close-up of the DL_JUMP holes](../images/dl-jump-closeup.webp)
+
+5. Short the two holes by touching the metal of both at once with a pair of metal tweezers or a piece of wire.
+6. While keeping the holes shorted, plug one end of the USB cable into the USB port on the **back** of your AIPC and the other end into your computer.
+7. Once your computer detects a new USB device, you can remove the tweezers or wire.
 
 > [!WARNING]
 > Make sure you use the USB port on the back of your AIPC. Do not use either of the two USB ports on the right side.
