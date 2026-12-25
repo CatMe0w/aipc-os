@@ -3,22 +3,21 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "typecheck": "tsc --noEmit",
-    "preview": "vite preview",
-    "deploy": "pnpm build && wrangler pages deploy dist --project-name=aipc-os"
+    "dev": "vitepress dev",
+    "build": "vitepress build",
+    "preview": "vitepress preview",
+    "deploy": "pnpm build && wrangler pages deploy .vitepress/dist --project-name=aipc-os"
   },
   "devDependencies": {
-    "@types/node": "^26.1.2",
-    "typescript": "^7.0.2",
-    "vite": "^8.2.0",
-    "vite-plugin-minify": "^3.0.0",
+    "@carbon/styles": "^1.122.0",
+    "@fontsource/doto": "^5.3.1",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "@fontsource/ibm-plex-sans": "^5.3.1",
+    "@iconify-json/carbon": "^1.2.30",
+    "sass": "^1.109.0",
+    "unplugin-icons": "^24.0.1",
+    "vitepress": "^1.6.4",
+    "vue": "^3.5.0",
     "wrangler": "^4.118.0"
-  },
-  "dependencies": {
-    "@fontsource/doto": "^5.3.0",
-    "@fontsource/ibm-plex-mono": "^5.3.0",
-    "@fontsource/ibm-plex-sans": "^5.3.0"
   }
 }

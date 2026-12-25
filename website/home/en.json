@@ -1,0 +1,64 @@
+{
+  "hero": {
+    "slogan": [],
+    "intro": [
+      "A custom firmware for the Zenithink ZT-N670, Disgo 3000, and more, from Windows CE to Linux 7.x."
+    ]
+  },
+  "guides": {
+    "title": "Guides",
+    "start": {
+      "title": "Getting Started",
+      "text": [
+        "Prepare an SD card and boot AIPC OS for the first time.",
+        "Even if your netbook no longer boots, it's at serious risk of coming back to life."
+      ]
+    },
+    "update": {
+      "title": "Updating AIPC OS",
+      "text": ["Update AIPC OS on your SD card to the latest version."]
+    }
+  },
+  "linux": {
+    "intro": "Run modern Linux on a netbook with just 64 MB of RAM.",
+    "text": {
+      "before": "AIPC OS brings the mainline Linux 7.x kernel to the previously unsupported Anyka AK7802. AOSC provides a complete Linux userspace through ",
+      "link": "Afterglow",
+      "after": "."
+    },
+    "guide": "Getting started with Linux",
+    "alt": "Linux selected in AIPC OS Boot Menu"
+  },
+  "wince": {
+    "title": "Windows CE custom firmware",
+    "intro": "By patching the stock firmware in memory at boot, AIPC OS can work around certain startup failures caused by aging hardware while keeping the original system intact on NAND.",
+    "credit": { "before": "The technique is borrowed from the iOS jailbreak ", "after": "." },
+    "guide": "Using Windows CE",
+    "alt": "CFW diagnostics on the Windows CE boot screen"
+  },
+  "doom": {
+    "title": "But can it run DOOM?",
+    "answer": "Yes.",
+    "demo": "Gameplay demo: E1M1 (first level) completed",
+    "bilibili": "Bilibili",
+    "guide": "Run on your device",
+    "alt": "DOOM running on an AIPC"
+  },
+  "about": {
+    "title": "What Is AIPC",
+    "text": [
+      "The netbook sold internationally as the Zenithink ZT-N670, Disgo 3000, and other rebrands debuted in China in 2009 on TV shopping channels as the AIPC. Packed with nonsensical false claims like \"never gets viruses\" and \"the better the RAM, the sharper the picture,\" the commercials quickly turned it into a lasting Chinese internet meme. For years, people knew it mainly from parody videos, and few looked into the hardware itself.",
+      "Other netbooks from the same era shared this chassis under brands like Sylvania and already had Linux ports, but the AK7802 models use a different SoC and firmware, with no public documentation, no mainline support, and no direct SD card boot. AIPC OS builds the full port from the bootloader to kernel drivers, and draws on console modding and iOS jailbreaking to give the machine a custom firmware that leaves the stock OS untouched."
+    ],
+    "alt": "AIPC television commercial"
+  },
+  "talks": {
+    "title": "Talks",
+    "venue": ", Hangzhou Dianzi University",
+    "text": "A decade-old wish, an accidental Boot ROM dump, and a DOOM side quest that ended up saving the main quest.",
+    "watch": "Watch (in Chinese)",
+    "transcript": "Transcript",
+    "slides": "Slides (in Chinese)",
+    "alt": "catme0w presenting at AOSCC 2026"
+  }
+}

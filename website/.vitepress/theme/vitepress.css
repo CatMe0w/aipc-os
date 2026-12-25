@@ -1,0 +1,82 @@
+:root {
+  text-autospace: normal;
+
+  --vp-font-family-base: "IBM Plex Sans", system-ui, sans-serif;
+  --vp-font-family-mono: "IBM Plex Mono", Menlo, Consolas, monospace;
+  --vp-nav-height: 48px;
+
+  --vp-c-bg: var(--cds-background);
+  --vp-c-bg-alt: var(--cds-layer-01);
+  --vp-c-bg-elv: var(--cds-layer-01);
+  --vp-c-bg-soft: var(--cds-layer-01);
+
+  --vp-sidebar-bg-color: var(--cds-background);
+
+  --vp-c-border: var(--cds-border-strong-01);
+  --vp-c-divider: var(--cds-border-subtle-00);
+  --vp-c-gutter: var(--cds-border-subtle-00);
+
+  --vp-c-text-1: var(--cds-text-primary);
+  --vp-c-text-2: var(--cds-text-secondary);
+  --vp-c-text-3: var(--cds-text-helper);
+
+  --vp-c-brand-1: var(--cds-link-primary);
+  --vp-c-brand-2: var(--cds-link-primary-hover);
+  --vp-c-brand-3: var(--cds-button-primary);
+  --vp-c-default-soft: var(--cds-background-selected);
+
+  --vp-code-color: var(--cds-text-primary);
+  --vp-code-bg: var(--cds-layer-01);
+  --vp-shadow-3: 0 2px 6px var(--cds-shadow);
+
+  /* Carbon notification colors */
+  --vp-custom-block-info-bg: var(--cds-layer-01);
+  --vp-custom-block-note-bg: var(--cds-layer-01);
+  --vp-custom-block-tip-bg: #edf5ff;
+  --vp-custom-block-important-bg: #f6f2ff;
+  --vp-custom-block-warning-bg: #fcf4d6;
+  --vp-custom-block-caution-bg: #fff1f1;
+}
+
+/* Carbon gives all dark notifications the same gray, so these are tinted to tell them apart. */
+.dark {
+  --vp-custom-block-tip-bg: color-mix(in srgb, var(--cds-support-info) 16%, var(--cds-background));
+  --vp-custom-block-important-bg: color-mix(in srgb, #a56eff 16%, var(--cds-background));
+  --vp-custom-block-warning-bg: color-mix(in srgb, var(--cds-support-warning) 16%, var(--cds-background));
+  --vp-custom-block-caution-bg: color-mix(in srgb, var(--cds-support-error) 16%, var(--cds-background));
+}
+
+.Layout :not(.VPSwitch, .VPSwitch *) {
+  border-radius: 0 !important;
+}
+
+.VPSidebar {
+  border-right: 1px solid var(--vp-c-divider);
+}
+
+.vp-doc :is(h1, h2, h3) {
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.vp-doc tr:nth-child(n) {
+  background-color: var(--cds-layer-01);
+}
+
+.vp-doc :is(th, td) {
+  border-inline: 0;
+}
+
+.vp-doc th {
+  background-color: var(--cds-layer-accent-01);
+  color: var(--cds-text-primary);
+}
+
+/* Tables and callouts already have the color of inline code as their background. */
+.vp-doc :is(.custom-block, tr) :not(pre) > code {
+  background-color: var(--cds-layer-02);
+}
+
+.vp-doc .custom-block :not(pre, a) > code {
+  color: var(--vp-code-color);
+}

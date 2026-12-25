@@ -1,0 +1,30 @@
+// The fonts come from @fontsource, or Carbon would load them from an IBM server.
+@use "@carbon/styles/scss/config" with (
+  $css--font-face: false
+);
+@use "@carbon/styles/scss/theme";
+@use "@carbon/styles/scss/themes";
+@use "@carbon/styles/scss/layout";
+
+@use "@carbon/styles/scss/components/button";
+@use "@carbon/styles/scss/components/link";
+
+:root {
+  @include theme.theme(themes.$white);
+  color-scheme: light;
+}
+
+.dark,
+.always-dark {
+  @include theme.theme(themes.$g100);
+  color-scheme: dark;
+}
+
+// Carbon colors an icon through the svg element, but unplugin-icons sets the color on each path.
+:where(svg) {
+  fill: currentColor;
+}
+
+svg path[fill="currentColor"] {
+  fill: inherit;
+}

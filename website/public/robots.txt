@@ -1,2 +1,4 @@
 User-agent: *
 Disallow:
+
+Sitemap: https://aipc-os.catme0w.org/sitemap.xml

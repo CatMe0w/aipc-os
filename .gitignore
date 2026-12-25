@@ -15,3 +15,4 @@ baremetal/opennboot/test/test_block0
 node_modules/
 dist/
 build/
+website/.vitepress/cache/

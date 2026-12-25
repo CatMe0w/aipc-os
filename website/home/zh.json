@@ -1,0 +1,59 @@
+{
+  "hero": {
+    "slogan": ["早在AI PC出现之前，", "我们就有了AIPC。"],
+    "intro": ["为上古鬼畜区的传说打造的自制固件，", "从Windows CE到Linux 7.x。"]
+  },
+  "guides": {
+    "title": "指南",
+    "start": {
+      "title": "首次启动",
+      "text": ["准备SD卡并首次启动AIPC OS。", "即使你的AIPC已经无法正常开机，借助AIPC OS，它仍然有复活的风险。"]
+    },
+    "update": {
+      "title": "系统更新",
+      "text": ["将SD卡上的AIPC OS更新至最新版本。"]
+    }
+  },
+  "linux": {
+    "intro": "在这台仅有64 MB内存的掌上电脑上，运行现代Linux。",
+    "text": {
+      "before": "AIPC OS将Linux 7.x主线内核移植到了从未获得官方支持的安凯微电子（Anyka）AK7802平台，并借助安同开源社区的",
+      "link": "星霞OS",
+      "after": "提供完整的Linux用户空间。"
+    },
+    "guide": "开始使用Linux",
+    "alt": "AIPC OS启动菜单中的Linux启动项"
+  },
+  "wince": {
+    "title": "Windows CE自制固件",
+    "intro": "通过在启动时修补内存中的原厂固件，AIPC OS可以绕过部分因硬件老化引起的启动故障，同时保留NAND中的原厂系统。",
+    "credit": { "before": "这项技术源自iOS越狱工具", "after": "。" },
+    "guide": "使用Windows CE",
+    "alt": "Windows CE启动画面上的CFW调试输出"
+  },
+  "doom": {
+    "title": "能玩DOOM吗？",
+    "answer": "能。",
+    "demo": "实机演示：通过USB Boot加载并通关第一关（E1M1）",
+    "bilibili": "哔哩哔哩",
+    "guide": "在你的AIPC上运行",
+    "alt": "AIPC实机运行DOOM"
+  },
+  "about": {
+    "title": "关于AIPC",
+    "text": [
+      "2009年，售价1699元的笔记本电脑AIPC在全国各大电视购物频道粉墨登场。由于广告充斥着“永远不会中病毒”“内存越高级，画面的解析力越强”等毫无常识的虚假宣传，它迅速成为了流传至今的鬼畜素材。多年来，人们对它的印象大多停留在鬼畜视频里，少有人深入硬件本身。",
+      "同期在海外，相同模具的上网本多以Sylvania等品牌出货，已有前人完成过Linux的适配，但AIPC使用了不同的SoC与固件，既没有公开文档和主线支持，也无法直接从SD卡引导。AIPC OS从引导程序到内核驱动重新完成了全部适配工作，也参考游戏主机与iOS越狱的思路，为这台老机器设计了不改动原厂系统的自制固件框架。"
+    ],
+    "alt": "AIPC电视购物广告画面"
+  },
+  "talks": {
+    "title": "演讲",
+    "venue": "，杭州电子科技大学",
+    "text": "一个十几年前的心愿，一次意外的Boot ROM提取，以及一场最终拯救了主线剧情的DOOM支线任务。",
+    "watch": "观看录像",
+    "transcript": "阅读讲稿",
+    "slides": "下载幻灯片",
+    "alt": "猫喵在AOSCC 2026演示DOOM的调试方法"
+  }
+}
