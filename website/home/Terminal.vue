@@ -5,7 +5,7 @@
 <span class="logo" aria-hidden="true">               <span class="purple">.</span>      <span class="red">.{!           </span></span>---------
 <span class="logo" aria-hidden="true">             <span class="purple">.L!</span>     <span class="red">J@||*          </span></span><span class="red">OS</span>: Afterglow (13.3.1) armv5tejl
 <span class="logo" aria-hidden="true">           <span class="purple">gJJJJL`</span> <span class="red">g@FFS"           </span></span><span class="red">Host</span>: Anyka AK7802 Netbook
-<span class="logo" aria-hidden="true">        <span class="purple">,@FFFJF`</span><span class="red">_g@@LLP`            </span></span><span class="red">Kernel</span>: Linux 7.3.10-00020-gb7f2f1078f4a
+<span class="logo" aria-hidden="true">        <span class="purple">,@FFFJF`</span><span class="red">_g@@LLP`            </span></span><span class="red">Kernel</span>: Linux 7.3.11-aipc-2026-12-25
 <span class="logo" aria-hidden="true">      <span class="purple">_@FFFFF`</span><span class="red">_@@@@@P`</span>        <span class="blue">.     </span></span><span class="red">Uptime</span>: 39 mins
 <span class="logo" aria-hidden="true">    <span class="purple">J@@@LLF</span> <span class="red">_@@@@@P`</span>        <span class="blue">.J!     </span></span><span class="red">Packages</span>: 229 (dpkg)
 <span class="logo" aria-hidden="true">  <span class="purple">g@@@@@"</span> <span class="red">_@@@@@P`</span><span class="yellow">.</span>       <span class="blue">.L|||*    </span></span><span class="red">Shell</span>: bash 5.2.37
@@ -30,7 +30,8 @@
   min-width: 0;
 }
 
-/* The font size follows the width of the box, so that the output never wraps. */
+/* The font size follows the width of the box, so that the output fits.
+   A minimum font size set in the browser can enlarge the text; the box then scrolls. */
 .terminal {
   --red: #da1e28;
   --green: #198038;
@@ -43,6 +44,7 @@
   color: var(--cds-text-primary);
   font: 400 1.92cqw / 1.23 "IBM Plex Mono", Menlo, Consolas, monospace;
   text-rendering: geometricPrecision;
+  overflow-x: auto;
 }
 
 .dark .terminal {
@@ -86,7 +88,7 @@
 .palette i {
   display: inline-block;
   width: 3ch;
-  height: 1.23em;
+  height: 1lh;
   vertical-align: top;
 }
 
