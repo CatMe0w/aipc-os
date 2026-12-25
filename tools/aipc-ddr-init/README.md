@@ -1,10 +1,10 @@
 # aipc-ddr-init
 
-Initializes DDR SDRAM on the AIPC netbook over USB boot mode using an on-chip stub (`1.58.2` or `1.88` register sequence, see [docs/nboot/boot-flow.md](../../docs/nboot/boot-flow.md)).
+Initializes DDR SDRAM on the AIPC netbook over USB boot mode using an on-chip stub (`1.58.2` or `1.88` register sequence, see [docs/nboot/boot-flow.md](https://github.com/CatMe0w/aipc-os/blob/master/docs/nboot/boot-flow.md)).
 
 ## Usage
 
-Build the stubs from the repository root (`make`), put the device in USB boot mode (see [ak7802-usbboot](../ak7802-usbboot/) for host USB setup), and run:
+Build the stubs from the repository root (`make`), put the device in USB boot mode (see [ak7802-usbboot](https://github.com/CatMe0w/aipc-os/tree/master/tools/ak7802-usbboot) for host USB setup), and run:
 
 ```sh
 uv run aipc-ddr-init --firmware 1.88

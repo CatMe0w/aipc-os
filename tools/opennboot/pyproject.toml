@@ -1,6 +1,6 @@
 [project]
 name = "opennboot"
-version = "1.0.0"
+version = "1.1.0"
 description = "Install openNBOOT, a replacement bootloader for the AIPC netbook (Anyka AK7802)"
 readme = "README.md"
 authors = [
@@ -8,7 +8,7 @@ authors = [
 ]
 requires-python = ">=3.11,<3.14"
 dependencies = [
-    "ak7802-usbboot",
+    "ak7802-usbboot>=1.1.0",
     "aipc-ddr-init",
     "click>=8.1",
     "lz4>=4.3",

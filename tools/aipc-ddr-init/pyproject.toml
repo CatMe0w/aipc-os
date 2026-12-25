@@ -1,7 +1,8 @@
 [project]
 name = "aipc-ddr-init"
-version = "1.0.0"
+version = "1.0.1"
 description = "DDR initialization tool for AIPC via USB boot mode"
+readme = "README.md"
 authors = [
     { name = "CatMe0w", email = "CatMe0w@live.cn" }
 ]

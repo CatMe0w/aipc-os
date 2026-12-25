@@ -1,6 +1,6 @@
 # ak7802-usbboot
 
-Host CLI for the Anyka AK7802 bootrom USB boot mode (`0471:0666`). See [docs/bootrom/usb-boot.md](../../docs/bootrom/usb-boot.md) for the protocol specification.
+Host CLI for the Anyka AK7802 bootrom USB boot mode (`0471:0666`). See [docs/bootrom/usb-boot.md](https://github.com/CatMe0w/aipc-os/blob/master/docs/bootrom/usb-boot.md) for the protocol specification.
 
 ## Platform support and limitations
 
@@ -12,8 +12,8 @@ Host CLI for the Anyka AK7802 bootrom USB boot mode (`0471:0666`). See [docs/boo
   ```
 
 - Windows: bind WinUSB to USB ID `0471:0666` with [Zadig](https://zadig.akeo.ie/) or Device Manager.
-- macOS: unsupported. The bootrom fails to enumerate on macOS. See [Bootrom Errata](../../docs/bootrom/usb-boot.md#bootrom-errata).
-- External DDR (`0x30000000`) is uninitialized in USB boot mode. Run [aipc-ddr-init](../aipc-ddr-init/) or initialize the memory controller before reading or writing DDR. On-chip L2 SRAM (`0x48000200`) works without initialization.
+- macOS: unsupported. The bootrom fails to enumerate on macOS. See [Bootrom Errata](https://github.com/CatMe0w/aipc-os/blob/master/docs/bootrom/usb-boot.md#bootrom-errata).
+- External DDR (`0x30000000`) is uninitialized in USB boot mode. Run [aipc-ddr-init](https://github.com/CatMe0w/aipc-os/tree/master/tools/aipc-ddr-init) or initialize the memory controller before reading or writing DDR. On-chip L2 SRAM (`0x48000200`) works without initialization.
 
 ## Usage
 
