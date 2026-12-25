@@ -1,6 +1,6 @@
 # Running DOOM
 
-AIPC OS comes with a bare-metal port of DOOM. It runs directly on your AIPC's hardware, without booting Linux or Windows CE.
+AIPC OS comes with a bare-metal port of DOOM. It runs directly on your device's hardware, without booting Linux or Windows CE.
 
 The SD card image includes the shareware version of DOOM, which lets you play the first episode, *Knee-Deep in the Dead*, for free.
 

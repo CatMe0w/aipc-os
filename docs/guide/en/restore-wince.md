@@ -1,6 +1,6 @@
 # Restoring the stock firmware
 
-If your AIPC no longer boots into Windows CE or you'd like to restore the original system to an earlier state, you can use the AIPC OS boot menu to restore a NAND backup or reinstall the stock firmware.
+If your device no longer boots into Windows CE or you'd like to restore the original system to an earlier state, you can use the AIPC OS boot menu to restore a NAND backup or reinstall the stock firmware.
 
 Even if you only plan to use stock Windows CE, you can use AIPC OS to flash the firmware without installing the flashing utility that came with the factory firmware package.
 
@@ -22,7 +22,7 @@ If you don't have such a backup, you can [reinstall the stock firmware](#reinsta
 
 Yes, but there are a few things to consider.
 
-- **Hardware revision**: AIPC netbooks from different production runs may look identical but have different hardware. Whenever possible, use a backup from a device with the same hardware revision as yours.
+- **Hardware revision**: Netbooks from different production runs may look identical but have different hardware. Whenever possible, use a backup from a device with the same hardware revision as yours.
 - **NAND capacity**: Both devices must have the same NAND capacity. AIPC OS won't let you restore a backup if the capacities don't match.
 - **Bad blocks**: NAND flash may have a few bad blocks straight from the factory, and more can develop over time. This is normal for NAND flash. The locations of bad blocks vary from chip to chip. If any data in the backup would have to be written to a bad block on your device, that data can't be restored.
 
@@ -35,7 +35,7 @@ If you have a factory firmware package for your device, we recommend using it in
 ## Restoring from a NAND backup
 
 1. Copy the backup you want to restore to the `backup` directory on the `AIPCBOOT` partition of your SD card. Keep the original filename, which should look something like `backup_nand-xxxxxxxx-xxxxxxxx.img.lz4`.
-2. Insert the SD card into your AIPC and enter the AIPC OS boot menu.
+2. Insert the SD card into your device and enter the AIPC OS boot menu.
 3. Go to `Tools` and select the `Restore ...` entry matching your backup's filename.
 
    ![The Tools page with the backup selected](../images/tools-restore.png)
@@ -73,7 +73,7 @@ You don't need any of the other files in the package.
 
 ### Installing the firmware
 
-1. Insert the SD card into your AIPC and enter the AIPC OS boot menu.
+1. Insert the SD card into your device and enter the AIPC OS boot menu.
 2. Go to `Tools` and select `Install factory firmware <version>` under `Factory firmware`.
 
    ![The Tools page with the factory firmware selected](../images/tools-factory.png)

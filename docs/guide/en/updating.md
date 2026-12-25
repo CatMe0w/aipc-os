@@ -14,10 +14,10 @@ When a new version of AIPC OS is released, you can update the files on your SD c
 Updating AIPC OS leaves your personal files and Linux system configuration intact. It also preserves your custom boot entries and any NAND backups you've made.
 
 1. Download the latest `aipc-os-update.zip` from [GitHub Releases](https://github.com/CatMe0w/aipc-os/releases/latest).
-2. If you're running Linux, shut it down first. Remove the SD card from your AIPC and insert it into your computer's card reader.
+2. If you're running Linux, shut it down first. Remove the SD card from your device and insert it into your computer's card reader.
 3. Open the `AIPCBOOT` partition on the SD card.
 4. Extract the entire contents of `aipc-os-update.zip` to the root of the `AIPCBOOT` partition. When prompted, choose to replace all existing files with the same names.
-5. Safely eject the SD card and insert it back into your AIPC.
+5. Safely eject the SD card and insert it back into your device.
 
 > [!NOTE]
 > Do not use `aipc-os-sdcard.img.xz` to update AIPC OS. Writing the full image will erase all data on the SD card.

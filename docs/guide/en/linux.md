@@ -51,7 +51,7 @@ The system uses NetworkManager to manage network connections.
 
 ### Ethernet
 
-Plug an Ethernet cable into your AIPC. In most cases, the system will obtain an IP address automatically via DHCP, with no further configuration needed.
+Plug an Ethernet cable into your device. In most cases, the system will obtain an IP address automatically via DHCP, with no further configuration needed.
 
 ### Wi-Fi
 
@@ -77,7 +77,7 @@ nmcli --ask device wifi connect "Network name"
 
 ### Finding your IP address
 
-Once connected, run the following command to find your AIPC's IP address:
+Once connected, run the following command to find your device's IP address:
 
 ```sh
 ip a
@@ -89,38 +89,41 @@ Under the Ethernet or Wi-Fi interface you're using, look for a line beginning wi
 inet 192.168.1.100/24
 ```
 
-In this example, `192.168.1.100` is your AIPC's IP address on the local network. You'll need it to connect over SSH in the next section.
+In this example, `192.168.1.100` is your device's IP address on the local network. You'll need it to connect over SSH in the next section.
 
 ## Connecting over SSH
 
-The AIPC's built-in keyboard isn't particularly comfortable to use. If you have another computer handy, we recommend using SSH to access your AIPC.
+The built-in keyboard isn't particularly comfortable to use. If you have another computer handy, we recommend using SSH to access your device.
 
-On your AIPC, run the following command to start the SSH service and enable it at boot:
+On your device, run the following command to start the SSH service and enable it at boot:
 
 ```sh
 systemctl enable --now sshd
 ```
 
-On another computer connected to the same local network, open a terminal and log in to your AIPC using the regular user account you created earlier:
+On another computer connected to the same local network, open a terminal and log in to your device using the regular user account you created earlier:
 
 ```sh
 ssh aipc@192.168.1.100
 ```
 
-Replace `aipc` with your username and `192.168.1.100` with your AIPC's IP address.
+Replace `aipc` with your username and `192.168.1.100` with your device's IP address.
 
 > [!NOTE]
 > By default, SSH doesn't allow password-based login as `root`.
 
 ## Shutting down and restarting
 
-As with any other computer running Linux, shut down your AIPC properly when you're done. Cutting the power without shutting down first can damage the filesystem.
+As with any other computer running Linux, shut down your device properly when you're done. Cutting the power without shutting down first can damage the filesystem.
 
 To shut down:
 
 ```sh
 sudo poweroff
 ```
+
+> [!NOTE]
+> When powered over USB, your device can't turn itself off, and you may see some error messages on the screen after shutting down. This is normal, and it's now safe to unplug the USB cable. If the cable stays plugged in, your device will restart after about 30 seconds.
 
 To restart:
 

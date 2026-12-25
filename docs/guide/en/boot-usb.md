@@ -1,6 +1,6 @@
 # Booting over USB
 
-Even if your AIPC no longer boots into Windows CE or the screen stays blank at power-on, you may still be able to bring it back to life with AIPC OS.
+Even if your device no longer boots into Windows CE or the screen stays blank at power-on, you may still be able to bring it back to life with AIPC OS.
 
 The AK7802 has a built-in bootloader (BootROM) that can load and run programs from another computer over USB. It doesn't rely on any data stored in the NAND. As long as the hardware is still working, you can boot your device over USB even if the original bootloader is damaged.
 
@@ -15,9 +15,9 @@ The AK7802 has a built-in bootloader (BootROM) that can load and run programs fr
 Due to a compatibility issue with the AK7802's USB boot mode, macOS can't properly recognize the device.
 
 > [!NOTE]
-> If your computer only has USB-C ports, use a hub or an adapter with a USB-A port to connect your AIPC.
+> If your computer only has USB-C ports, use a hub or an adapter with a USB-A port to connect your device.
 >
-> Due to the way USB-C works, your computer won't recognize the AIPC if you connect it directly using a standard USB-A to USB-C phone cable.
+> Due to the way USB-C works, your computer won't recognize your device if you connect it directly using a standard USB-A to USB-C phone cable.
 
 ## Setting up your computer
 
@@ -27,7 +27,7 @@ You'll need to do a little preparation the first time you boot over USB. If you'
 
 Download and run [Zadig](https://zadig.akeo.ie/), then select `Options` > `List All Devices` from the menu bar.
 
-Leave Zadig open for now. You'll install the driver once you've connected your AIPC.
+Leave Zadig open for now. You'll install the driver once you've connected your device.
 
 ### Linux
 
@@ -45,8 +45,8 @@ Leave Zadig open for now. You'll install the driver once you've connected your A
 
 ## Entering USB boot mode
 
-1. Insert the SD card you prepared earlier into your AIPC.
-2. Turn off your AIPC and unplug the power adapter.
+1. Insert the SD card you prepared earlier into your device.
+2. Turn off your device and unplug the power adapter.
 3. Open the battery cover on the underside of the device and remove the battery, if present.
 4. Near the center of the battery compartment, look for two metal-ringed holes labeled `DL_JUMP` on the exposed part of the motherboard.
 
@@ -55,13 +55,13 @@ Leave Zadig open for now. You'll install the driver once you've connected your A
    ![Close-up of the DL_JUMP holes](../images/dl-jump-closeup.webp)
 
 5. Short the two holes by touching the metal of both at once with a pair of metal tweezers or a piece of wire.
-6. While keeping the holes shorted, plug one end of the USB cable into the USB port on the **back** of your AIPC and the other end into your computer.
+6. While keeping the holes shorted, plug one end of the USB cable into the USB port on the **back** of your device and the other end into your computer.
 7. Once your computer detects a new USB device, you can remove the tweezers or wire.
 
 > [!WARNING]
-> Make sure you use the USB port on the back of your AIPC. Do not use either of the two USB ports on the right side.
+> Make sure you use the USB port on the back of your device. Do not use either of the two USB ports on the right side.
 
-Your AIPC is now powered over USB. There's no need to connect the power adapter. Leave the USB cable connected.
+Your device is now powered over USB. There's no need to connect the power adapter. Leave the USB cable connected.
 
 ## Installing the driver (Windows only)
 

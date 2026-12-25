@@ -31,7 +31,7 @@ AIPC OS适用于搭载安凯（Anyka）AK7802芯片的设备。
 国内常见的“AIPC”以及“买无线网卡送笔记本电脑”等仅属于当年电视购物广告的宣传名称，实际售出的设备通常没有任何品牌标识。此外，以下国内外型号与代工编号也曾用于搭载AK7802的设备：
 
 - 卓尼斯（Zenithink）ZT-N670
-- Disgo 3000（Disgo Netbrowser 3000）
+- Disgo 3000（Disgo Net Browser 3000）
 - Augen E-Go OE-A736（仅限该子型号）
 - CnM Book / CnM Book Silver（CNMB/7S/E2）
 - Jay-tech Mini-Netbook（仅早期Windows CE 5.0批次）

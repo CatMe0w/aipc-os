@@ -13,7 +13,7 @@ You can use the keyboard to do everything in the AIPC OS boot menu.
 
 ![The left sidebar and the right panel](../images/tools.png)
 
-While in the boot menu, you can safely remove and reinsert the SD card without turning off your AIPC, as long as no backup or other read or write operation is in progress.
+While in the boot menu, you can safely remove and reinsert the SD card without turning off your device, as long as no backup or other read or write operation is in progress.
 
 ## Making a backup
 
@@ -28,7 +28,7 @@ While in the boot menu, you can safely remove and reinsert the SD card without t
 6. Wait for the backup to finish.
 
 > [!WARNING]
-> Do not turn off your AIPC or remove the SD card during the backup. If you need to cancel, hold down Esc.
+> Do not turn off your device or remove the SD card during the backup. If you need to cancel, hold down Esc.
 
 ## Checking your backup
 
@@ -45,6 +45,6 @@ If you ever need to restore your system from a backup, see [Restoring the stock 
 
 ## Next steps
 
-To have your AIPC enter the boot menu automatically at power-on, continue to [Autobooting AIPC OS](autoboot.md).
+To have your device enter the boot menu automatically at power-on, continue to [Autobooting AIPC OS](autoboot.md).
 
 Otherwise, skip ahead to [Getting started with AIPC OS](next-steps.md).

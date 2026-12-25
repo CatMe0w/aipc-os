@@ -4,9 +4,9 @@ AIPC OS supports devices powered by the Anyka AK7802 processor, including the Ze
 
 Around 2009, many 7-inch Windows CE netbooks shared the same plastic housing, even though the hardware inside varied considerably. Even different production runs of the same model could use an AK7802, a WM8505, or another processor entirely. You can't reliably identify the hardware from the appearance, branding, or labels on the case alone.
 
-Before you begin, you'll need to check which processor your device has.
-
 In China, these netbooks were marketed as the "AIPC", a name we've adopted for this project. Throughout this guide, we'll refer to compatible netbooks as the AIPC.
+
+Before you begin, you'll need to check which processor your device has.
 
 ## Checking the processor in Windows CE
 
@@ -33,7 +33,7 @@ If you've confirmed that your device has an AK7802, you can still use AIPC OS ev
 The following models and OEM designations have been used for netbooks with the AK7802:
 
 - Zenithink ZT-N670
-- Disgo 3000 (Disgo Netbrowser 3000)
+- Disgo 3000 (Disgo Net Browser 3000)
 - Augen E-Go OE-A736 (this specific model only)
 - CnM Book / CnM Book Silver (CNMB/7S/E2)
 - Jay-tech Mini-Netbook (early Windows CE 5.0 units only)
@@ -41,7 +41,7 @@ The following models and OEM designations have been used for netbooks with the A
 - FirstView PC703 (excluding the PC-706)
 - Other common OEM and rebranded models include EPC-702, GCX-L-001, 7" WiFi SmartBook, and VNet Netbook.
 
-TV shopping ads in China often offered these netbooks for free with the purchase of a wireless modem. The devices themselves typically carried no branding at all.
+Units sold in China typically carried no branding at all.
 
 Use this list as a reference only. Always check the processor in Windows CE or inspect the chip itself to confirm compatibility.
 

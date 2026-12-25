@@ -11,7 +11,7 @@ The AIPC OS boot menu automatically lists the files in the `aipc-boot/payloads` 
 By default, you'll find two programs in this directory:
 
 - `doom.elf`: A bare-metal port of DOOM.
-- `gdbstub.elf`: A debugging tool that lets you connect to your AIPC over USB using GDB. Intended primarily for developers.
+- `gdbstub.elf`: A debugging tool that lets you connect to your device over USB using GDB. Intended primarily for developers.
 
 If you have another bare-metal program built for the AIPC, all you need to do is copy it into this directory.
 

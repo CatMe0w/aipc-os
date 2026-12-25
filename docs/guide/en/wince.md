@@ -1,6 +1,6 @@
 # Using Windows CE
 
-Alongside Linux, you can still run the original copy of Windows CE that shipped with your AIPC.
+Alongside Linux, you can still run the original copy of Windows CE that shipped with your device.
 
 AIPC OS provides custom firmware (CFW) for Windows CE that can work around some boot issues caused by aging hardware. It also offers a few extra features.
 

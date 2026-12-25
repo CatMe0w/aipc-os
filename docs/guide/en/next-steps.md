@@ -1,6 +1,6 @@
 # Getting started with AIPC OS
 
-Congratulations! Your AIPC is now ready to run AIPC OS.
+Congratulations! Your device is now ready to run AIPC OS.
 
 On the `Launch` page of the AIPC OS boot menu, you can choose between Linux, Windows CE with custom firmware (`Windows CE (CFW)`), and stock Windows CE (`Windows CE (unmodified)`).
 
@@ -28,7 +28,7 @@ Your settings are saved to the SD card automatically.
 
 - [Using Linux](linux.md): Log in for the first time, connect to a network, and set up SSH.
 - [Using Windows CE](wince.md): Explore the features of the Windows CE custom firmware.
-- [Running DOOM](doom.md): Play the bare-metal port of DOOM on your AIPC.
+- [Running DOOM](doom.md): Play the bare-metal port of DOOM on your device.
 
 ## Updates and recovery
 
