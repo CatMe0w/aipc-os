@@ -1,6 +1,6 @@
 # Linux kernel
 
-Linux v7.3.10 (`ea5adf2e9e933a41805de530979d773340ee0cc0`) patches and configuration for the AIPC netbook.
+Linux v7.3.11 (`5e357b17c0c27529e0b1b9f1cf9abac3050b4d6f`) patches and configuration for the AIPC netbook.
 
 ## Limitations
 
@@ -16,7 +16,7 @@ Run `make kernel` from the repository root (wraps `./kernel/build.sh`), producin
 ./kernel/build.sh --firmware-only
 
 cd kernel/build
-git clone --depth 1 --branch v7.3.10 --single-branch https://github.com/gregkh/linux
+git clone --depth 1 --branch v7.3.11 --single-branch https://github.com/gregkh/linux
 cd linux
 git am ../../patches/*.patch
 
@@ -31,7 +31,7 @@ To re-export the patch series:
 
 ```sh
 rm -f ../../patches/*.patch
-git format-patch --no-numbered --zero-commit --no-signature -o ../../patches v7.3.10..HEAD
+git format-patch --no-numbered --zero-commit --no-signature -o ../../patches v7.3.11..HEAD
 ```
 
 ## License
