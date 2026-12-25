@@ -34,6 +34,8 @@ AIPC OS在Windows CE启动时，将原厂固件加载到内存中，寻找需要
 
 如果需要调整CFW的功能，进入AIPC OS启动菜单的`WinCE CFW`页面。使用上下方向键选择条目，按Enter开启或关闭对应的功能。
 
+![WinCE CFW页面](../images/wince-cfw.png)
+
 所有设置都会自动保存到SD卡中。
 
 ### 修复项（`Fixes`）

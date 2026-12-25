@@ -1,6 +1,6 @@
 import Icons from "unplugin-icons/vite";
 import { defineConfig } from "vitepress";
-import { describeGuide, sidebar, translateAlerts } from "./guide";
+import { describeGuide, resolveImages, root as guideRoot, sidebar, translateAlerts } from "./guide";
 
 export default defineConfig({
   title: "AIPC OS",
@@ -49,7 +49,10 @@ export default defineConfig({
     socialLinks: [{ icon: "github", link: "https://github.com/CatMe0w/aipc-os" }],
   },
   markdown: {
-    config: translateAlerts,
+    config(md) {
+      translateAlerts(md);
+      resolveImages(md);
+    },
     anchor: {
       // Heading anchors must match GitHub, where the same files are also read.
       slugify: (s) =>
@@ -61,6 +64,8 @@ export default defineConfig({
     },
   },
   vite: {
+    resolve: { alias: { "@guide": guideRoot } },
+    server: { fs: { allow: [guideRoot] } },
     plugins: [Icons({ compiler: "vue3" })],
     css: { preprocessorOptions: { scss: { api: "modern-compiler", quietDeps: true } } },
   },

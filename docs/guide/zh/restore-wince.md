@@ -37,6 +37,9 @@
 1. 将需要还原的备份文件放入SD卡`AIPCBOOT`分区的`backup`目录中。文件名类似`backup_nand-xxxxxxxx-xxxxxxxx.img.lz4`，请保留原始文件名。
 2. 将SD卡插入设备，进入AIPC OS启动菜单。
 3. 进入`Tools`页面，选择与备份文件名对应的`Restore ...`条目。
+
+   ![选中备份条目的Tools页面](../images/tools-restore.png)
+
 4. 屏幕弹出`Restore this backup?`确认提示后，确认备份文件无误，选择`Restore`。
 5. 等待备份校验与写入完成。
 6. 屏幕弹出`Restore complete`提示后，按Enter关闭提示窗口。
@@ -72,6 +75,9 @@
 
 1. 将SD卡插入设备，进入AIPC OS启动菜单。
 2. 进入`Tools`页面，在`Factory firmware`分组下选择`Install factory firmware <版本号>`。
+
+   ![选中原厂固件条目的Tools页面](../images/tools-factory.png)
+
 3. 确认固件版本无误后，选择`Install`。
 4. 等待写入完成。
 5. 屏幕弹出`Installation complete`提示后，按Enter关闭提示窗口。

@@ -12,6 +12,8 @@
 3. 打开“我的电脑”（`My Computer`），进入`Storage Card`目录。
 4. 双击运行`haret.exe`，即可进入**AIPC OS启动菜单**。
 
+   ![AIPC OS启动菜单](../images/launch.png)
+
 ## 下一步
 
 继续阅读[保存原厂固件](backup-nand.md)。

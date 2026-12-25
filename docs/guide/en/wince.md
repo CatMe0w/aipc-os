@@ -34,6 +34,8 @@ In most cases, you can leave the default settings as they are.
 
 To adjust the CFW settings, go to `WinCE CFW` in the AIPC OS boot menu. Use the up and down arrow keys to select a feature and press Enter to turn it on or off.
 
+![The WinCE CFW page](../images/wince-cfw.png)
+
 Your settings are saved to the SD card automatically.
 
 ### Fixes

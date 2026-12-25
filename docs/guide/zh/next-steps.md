@@ -12,6 +12,8 @@
 
 进入启动菜单的`Settings`页面，使用上下方向键选择要调整的选项，按左右方向键修改。
 
+![Settings页面](../images/settings.png)
+
 - `Default entry`：默认启动的系统。
 - `Auto boot after`：自动启动倒计时的时长，默认为15秒。
 - `Brightness`：屏幕背光亮度。

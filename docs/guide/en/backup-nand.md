@@ -11,6 +11,8 @@ You can use the keyboard to do everything in the AIPC OS boot menu.
 - In the left sidebar, use the up and down arrow keys to switch between pages. Press Enter (or the right arrow key) to move to the panel on the right.
 - In the right panel, use the up and down arrow keys to select an item. Press Enter (or Space) to confirm, or Esc (or the left arrow key) to return to the sidebar.
 
+![The left sidebar and the right panel](../images/tools.png)
+
 While in the boot menu, you can safely remove and reinsert the SD card without turning off your AIPC, as long as no backup or other read or write operation is in progress.
 
 ## Making a backup
@@ -20,6 +22,9 @@ While in the boot menu, you can safely remove and reinsert the SD card without t
 3. Select `Tools` and press Enter.
 4. Select `Back up NAND` and press Enter.
 5. When prompted with `Back up the NAND?`, press the right arrow key to select `Back up`, then press Enter.
+
+   ![The confirmation prompt with Back up selected](../images/back-up-nand.png)
+
 6. Wait for the backup to finish.
 
 > [!WARNING]

@@ -4,7 +4,7 @@ import type { DefaultTheme, MarkdownRenderer, PageData } from "vitepress";
 
 type Lang = "zh" | "en";
 
-const root = resolve(import.meta.dirname, "../../docs/guide");
+export const root = resolve(import.meta.dirname, "../../docs/guide");
 
 const groups = [
   {
@@ -44,6 +44,11 @@ export function describeGuide({ relativePath, params }: PageData) {
   const source = read(relativePath.startsWith("en/") ? "en" : "zh", params.page);
   const paragraph = source.match(/^# .+\n+(.+)$/m)?.[1];
   return { description: paragraph?.replace(/\[(.+?)\]\(.+?\)|[`*_]/g, "$1") };
+}
+
+export function resolveImages(md: MarkdownRenderer) {
+  const render = md.renderer.rules.image!;
+  md.renderer.rules.image = (...args) => render(...args).replace('src="./../images/', 'src="@guide/images/');
 }
 
 // VitePress has one set of alert titles for all languages, so the Chinese pages get their own here.

@@ -12,6 +12,8 @@ If your device can still boot into Windows CE, you can use HaRET to boot AIPC OS
 3. Open `My Computer`, then open `Storage Card`.
 4. Double-click `haret.exe` to enter the **AIPC OS boot menu**.
 
+   ![The AIPC OS boot menu](../images/launch.png)
+
 ## Next steps
 
 Continue to [Backing up the NAND](backup-nand.md).

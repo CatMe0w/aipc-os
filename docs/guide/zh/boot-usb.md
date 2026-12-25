@@ -78,6 +78,8 @@ uvx opennboot run
 
 当终端显示`openNBOOT started.`时，设备应当随即进入**AIPC OS启动菜单**。
 
+![AIPC OS启动菜单](../images/launch.png)
+
 ## 下一步
 
 进入AIPC OS启动菜单后，继续阅读[保存原厂固件](backup-nand.md)。

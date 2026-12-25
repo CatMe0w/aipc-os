@@ -37,6 +37,9 @@ If you have a factory firmware package for your device, we recommend using it in
 1. Copy the backup you want to restore to the `backup` directory on the `AIPCBOOT` partition of your SD card. Keep the original filename, which should look something like `backup_nand-xxxxxxxx-xxxxxxxx.img.lz4`.
 2. Insert the SD card into your AIPC and enter the AIPC OS boot menu.
 3. Go to `Tools` and select the `Restore ...` entry matching your backup's filename.
+
+   ![The Tools page with the backup selected](../images/tools-restore.png)
+
 4. When prompted with `Restore this backup?`, double-check that you've selected the right backup, then select `Restore`.
 5. Wait for AIPC OS to verify and restore the backup.
 6. When the `Restore complete` dialog appears, press Enter to close it.
@@ -72,6 +75,9 @@ You don't need any of the other files in the package.
 
 1. Insert the SD card into your AIPC and enter the AIPC OS boot menu.
 2. Go to `Tools` and select `Install factory firmware <version>` under `Factory firmware`.
+
+   ![The Tools page with the factory firmware selected](../images/tools-factory.png)
+
 3. Check the firmware version, then select `Install`.
 4. Wait for the installation to finish.
 5. When the `Installation complete` dialog appears, press Enter to close it.

@@ -12,6 +12,8 @@ Select the system or program you want to run and press Enter.
 
 Go to `Settings` in the boot menu. Use the up and down arrow keys to select an option and the left and right arrow keys to change it.
 
+![The Settings page](../images/settings.png)
+
 - `Default entry`: The operating system to boot by default.
 - `Auto boot after`: The length of the autoboot countdown, which defaults to 15 seconds.
 - `Brightness`: The brightness of the screen backlight.

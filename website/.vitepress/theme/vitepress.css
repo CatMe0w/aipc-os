@@ -59,6 +59,10 @@
   letter-spacing: 0;
 }
 
+.vp-doc img {
+  border: 1px solid var(--vp-c-divider);
+}
+
 .vp-doc tr:nth-child(n) {
   background-color: var(--cds-layer-01);
 }

@@ -78,6 +78,8 @@ This command loads openNBOOT into your device's memory over USB and runs it with
 
 When you see `openNBOOT started.` in the terminal, your device should enter the **AIPC OS boot menu** shortly afterward.
 
+![The AIPC OS boot menu](../images/launch.png)
+
 ## Next steps
 
 Once you're in the AIPC OS boot menu, continue to [Backing up the NAND](backup-nand.md).
