@@ -135,7 +135,7 @@ static int factory_found;
 
 static const struct tool tools_install[] = {
     { "Install openNBOOT",
-      "Install openNBOOT to boot aipc-boot from the SD card at power-on.",
+      "Enter the AIPC OS boot menu automatically at power-on.",
       "NAND block 0 will be overwritten." },
 };
 
@@ -854,7 +854,7 @@ static void info_build(void)
 
     ui_section("Boot chain");
     ui_key_value("NAND bootloader", sysinfo_nboot_name());
-    ui_key_value("aipc-boot", aipc_boot_version);
+    ui_key_value("AIPC OS", aipc_boot_version);
     lv_snprintf(text, sizeof(text), "%s%s", fw ? "v" : "", fw ? fw : "Unknown");
     ui_key_value("Firmware", text);
     ui_section("Hardware");

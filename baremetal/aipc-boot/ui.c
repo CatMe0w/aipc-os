@@ -282,7 +282,7 @@ void ui_hints_changed(void)
     } else if (!in_content) {
         h[n++] = (struct hint){ ARROW_UP ARROW_DOWN, "Page" };
         if (item_count)
-            h[n++] = (struct hint){ ARROW_RIGHT, "Open" };
+            h[n++] = (struct hint){ "Enter", "Open" };
     } else {
         const char *enter = NULL, *side = NULL;
 
