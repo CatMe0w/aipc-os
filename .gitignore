@@ -16,3 +16,4 @@ node_modules/
 dist/
 build/
 website/.vitepress/cache/
+website/.wrangler/
