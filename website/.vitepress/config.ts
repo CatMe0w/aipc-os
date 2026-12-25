@@ -11,7 +11,7 @@ export default defineConfig({
     root: {
       label: "简体中文",
       lang: "zh-CN",
-      description: "早在AI PC出现之前，我们就有了AIPC。为上古鬼畜区的传说打造的自制固件，从Windows CE到Linux 7.x。",
+      description: "早在AI PC出现之前，我们就有了AIPC。为鬼畜区的上古传说打造的自制固件，从Windows CE到Linux 7.x。",
       themeConfig: {
         nav: [
           { text: "首页", link: "/" },
